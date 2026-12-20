@@ -16,7 +16,7 @@ final class ElmTextTests: XCTestCase {
         XCTAssertEqual(Elm.readPID(0x05, "41 05 7B"), 83)
         XCTAssertEqual(Elm.readPID(0x10, "41 10 03 E8"), 10)
         XCTAssertEqual(Elm.readPID(0x31, "41312F1A"), Double(0x2F1A))
-        XCTAssertEqual(Elm.readPID(0x42, "41 42 31 0A"), 12.554, accuracy: 0.001)
+        XCTAssertEqual(Elm.readPID(0x42, "41 42 31 0A") ?? 0, 12.554, accuracy: 0.001)
         XCTAssertNil(Elm.readPID(0x0C, "41 0C 1A"))          // too short
         XCTAssertNil(Elm.readPID(0x0D, "NO DATA"))
     }
