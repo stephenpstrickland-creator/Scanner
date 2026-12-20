@@ -731,6 +731,7 @@ class NativeTransport extends SerialBase {
         this.leased = !!(d && d.granted);
         if (d && d.reinit) this.reinit = true;
         this.buf = '';
+        if (this.leased && d && (d.touched || d.reinit) && this.onRegrant) this.onRegrant(d);
         const w = this.leaseWaiters; this.leaseWaiters = []; w.forEach((f) => f());
       },
     });
@@ -1662,7 +1663,10 @@ const pct = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
 
 // ---------------------------------------------------------------- real backend
 class RealBackend {
-  constructor() { this.t = NativeTransport.available() ? new NativeTransport() : new BleTransport(); this.e = new Elm(this.t); this.a = new AllSystems(this.e); this.adapterName = ''; }
+  constructor() {
+    this.t = NativeTransport.available() ? new NativeTransport() : new BleTransport(); this.e = new Elm(this.t); this.a = new AllSystems(this.e); this.adapterName = '';
+    this.t.onRegrant = (d) => natRegrant(this, d);
+  }
   async connect(status) {
     this.t.onStatus = status;
     this.adapterName = await this.t.connect();
@@ -3999,6 +4003,16 @@ async function natLink(st) {
       alertBox({ title: 'Adapter disconnected', msg: 'The adapter came back but didn’t answer. Turn the truck on, then connect again. Your trip is saved.', cancel: false });
     }
   } finally { NAT.initing = false; }
+}
+// The app used the adapter while the page was away: it reset the adapter to plain OBD-II settings, so forget
+// which module header the page had selected. If the adapter restarted, set it up again from scratch.
+function natRegrant(b, d) {
+  const e = b.e;
+  e.selTx = 0; e.selExt = -1; e.extUsed = false; e.enhActive = false;
+  if (d.reinit && B === b && S.mode === 'live' && !NAT.initing) {
+    NAT.initing = true;
+    job(() => e.connect(() => {})).catch(() => {}).finally(() => { NAT.initing = false; });
+  }
 }
 function natSettingsHtml() {
   if (!NAT.on) return '';

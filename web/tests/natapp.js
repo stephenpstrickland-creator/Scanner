@@ -42,6 +42,15 @@ const alertOn = (d) => d.querySelector('#alertscrim').classList.contains('on');
     d.querySelector('[data-act="connect"]').click();
     ok(await waitFor(() => /RPM/.test(card(d)), 30000), 'connected');
     ok(st.grantedAt && st.firstWriteAt >= st.grantedAt, 'first command only after the app lent the line');
+    // the app used the line while the page was away: the page forgets its module header; restart -> set up again
+    const e = sc.getB().e; e.selTx = 0x7E0; e.enhActive = true;
+    w.__nativeBle.onLease({ granted: true, touched: true }); await sleep(50);
+    ok(e.selTx === 0 && !e.enhActive, 'page forgets its module header after the app had the line');
+    const n1 = st.log.length;
+    w.__nativeBle.onLease({ granted: true, reinit: true });
+    ok(await waitFor(() => st.log.slice(n1).includes('ATZ'), 10000), 'adapter restarted: page sets it up again');
+    await waitFor(() => !sc.S.busy, 10000); await sleep(500);
+    ok(sc.S.mode === 'live' && /RPM/.test(card(d)), 'still live after the set-up');
     w.__nativeBle.onLinkState('reconnecting'); await sleep(200);
     ok(sc.S.mode === 'connecting' && /Reconnecting to V011/.test(card(d)), 'reconnecting shown: ' + sc.S.status);
     ok(!alertOn(d) && d.querySelector('[data-act="cancelConnect"]'), 'no error popup; Cancel available');

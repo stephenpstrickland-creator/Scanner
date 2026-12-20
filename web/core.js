@@ -170,6 +170,7 @@ class NativeTransport extends SerialBase {
         this.leased = !!(d && d.granted);
         if (d && d.reinit) this.reinit = true;
         this.buf = '';
+        if (this.leased && d && (d.touched || d.reinit) && this.onRegrant) this.onRegrant(d);
         const w = this.leaseWaiters; this.leaseWaiters = []; w.forEach((f) => f());
       },
     });

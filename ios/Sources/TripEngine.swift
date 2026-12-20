@@ -37,6 +37,8 @@ final class TripEngine {
     private var offSince: Double?
     private var lastLog = 0.0, lastSave = 0.0, lastOdo = 0.0, lastPush = 0.0, lastLA = 0.0
     private var userStopped = false
+    private var appTouched = false      // the app used the line since the page last had it
+    private var idle = false            // truck off for a while: waiting for a reconnect or the page
     private var pageAlert = ""
     private var pageAlertAt = 0.0
 
@@ -89,7 +91,11 @@ final class TripEngine {
     }
 
     private func grantLease() {
-        toPage?("onLease", json(["granted": true, "reinit": needFullInit]))
+        // touched: the app changed adapter settings, so the page forgets its cached module header.
+        // reinit: the adapter restarted (reconnect) and the page should set it up from scratch.
+        toPage?("onLease", json(["granted": true, "reinit": needFullInit, "touched": appTouched]))
+        appTouched = false
+        idle = false
         if needFullInit { needFullInit = false; adapterReady = false }   // the page sets the adapter up itself
     }
 
@@ -128,12 +134,13 @@ final class TripEngine {
 
     func appEnteredBackground() {
         store.saveCurrent(meter.trip)
-        // The page normally sends lease-off as it hides; if it was frozen first, take over anyway.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            guard let self = self, UIApplication.shared.applicationState != .active else { return }
-            self.pageLeaseUntil = 0
-            self.startPollingIfPageGone()
-        }
+        // Take over right away (the page is about to be frozen). Once the app is sending and receiving,
+        // Bluetooth traffic keeps it running; the background task covers the hand-over itself.
+        var task: UIBackgroundTaskIdentifier = .invalid
+        task = UIApplication.shared.beginBackgroundTask { UIApplication.shared.endBackgroundTask(task) }
+        pageLeaseUntil = 0
+        startPollingIfPageGone()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { UIApplication.shared.endBackgroundTask(task) }
     }
 
     // MARK: - Link
@@ -170,7 +177,8 @@ final class TripEngine {
     private func startPollingIfPageGone() {
         guard loggingOn, linkUp, !polling, !userStopped, now > pageLeaseUntil else { return }
         polling = true
-        link.takeOver { [weak self] in self?.prepare() }
+        idle = false
+        link.takeOver { [weak self] in self?.appTouched = true; self?.prepare() }
     }
 
     private func stopPolling() { polling = false }
@@ -198,7 +206,7 @@ final class TripEngine {
             }
         } else if !adapterReady {
             // taking over from the page: back to plain OBD-II settings (it may have left a module header set)
-            run([("ATD", 2), ("ATE0", 1), ("ATL0", 1), ("ATS0", 1), ("ATH0", 1)]) { [weak self] _ in
+            run([("ATD", 2), ("ATE0", 1), ("ATL0", 1), ("ATS0", 1), ("ATH0", 1), ("ATAT1", 1)]) { [weak self] _ in
                 self?.adapterReady = true
                 self?.loop()
             }
@@ -264,7 +272,19 @@ final class TripEngine {
         }
         afterReadings(at: t)
         guard polling else { return }
-        let wait: Double = offSince.map { t - $0 > 600 ? 60 : 10 } ?? 0.05
+        // In the background iOS keeps the app running only while Bluetooth traffic flows, so never pause long.
+        // Truck off: check every 2 s for 15 minutes (a fuel stop), then go idle until the adapter reconnects
+        // (many adapters sleep when the engine is off and wake when it starts) or you open the app.
+        if let off = offSince, t - off > 15 * 60 {
+            polling = false
+            idle = true
+            logEvent("Idle: truck off for 15 minutes")
+            store.saveCurrent(meter.trip)
+            updateCard(force: true, status: "Truck off")
+            push(force: true)
+            return
+        }
+        let wait: Double = offSince == nil ? 0.05 : 2
         DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in self?.loop() }
     }
 
@@ -327,6 +347,7 @@ final class TripEngine {
             "link": linkUp ? "up" : (ble.isReconnecting ? "reconnecting" : "down"),
             "adapter": ble.name,
             "off": offSince != nil,
+            "idle": idle,
             "logging": loggingOn,
             "recent": Array(recent),
         ]
