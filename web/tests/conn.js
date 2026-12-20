@@ -13,6 +13,7 @@ function makeDom(device) {
 }
 function simChannel() {
   const sim = spawn(PY, ['-I', path.join(ROOT, 'web', 'sim_car.py'), 'tacoma2007', '--elm', '1.4b']);
+  sim.stdin.on('error', () => {});  // the app may still write after the test stops the simulator
   let notify = null, buf = '';
   sim.stdout.on('data', (d) => { const s = d.toString('latin1'); const dv = new DataView(new Uint8Array([...s].map((c) => c.charCodeAt(0))).buffer); setTimeout(() => notify && notify({ target: { value: dv } }), 2); });
   const rx = { properties: { notify: true }, startNotifications: async () => {}, stopNotifications: async () => {}, addEventListener: (e, f) => { notify = f; }, removeEventListener() { notify = null; } };
