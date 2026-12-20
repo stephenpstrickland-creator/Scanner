@@ -65,6 +65,8 @@ ios/            native wrapper, built by XcodeGen on GitHub Actions (no local Ma
 - `tests/e2e.js tacoma2007 1.4b [native]`: the full UI in jsdom over a fake Web Bluetooth device (or the fake
   iPhone bridge with `native`, which also checks the CarPlay gauge feed, lock hand-off and resume)
 - `tests/conn.js`: hanging adapter, silent first channel, Cancel, all-silent, and **Bluefy detection**
+- `tests/away.js`: keep-screen-on (wake lock + silent video fallback), auto-reconnect (waits while hidden, same
+  adapter, same trip), and miles driven with the app closed filled in from PID 0x31
 - `tests/feat.js`: vehicle lookup/photos (mocked fetch), fuel & MPG, fill-ups
 - `tests/demo.js`: demo mode in both themes, checks for page errors
 - `tests/nav.js`: tab bar, per-tab stacks, badge, offline code lookup, swipe back, sheet drag, remembered tab
@@ -96,6 +98,13 @@ Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, g
    dropped. Its license was never confirmed to allow redistribution, and this repo is public.
 8. Units: internal values are metric (km/h, °C, kPa). `conv()` / `fmt()` handle display. MPG uses MAF
    (gal/h = MAF × 3600 / (14.7 × 2798.7)) or speed-density as a fallback.
+
+10. **Bluefy can't run in the background.** iOS pauses the page when it's off screen. Three things soften that:
+   `keepAwake()` (Screen Wake Lock, or a muted looping video as a fallback; setting `keepAwake`), `reconnect()`
+   (on `gattserverdisconnected` it reuses `BleTransport.dev` with no picker, waits while the page is hidden, keeps
+   the trip; the last working channel goes first via `goodKey`), and `odoCheck()` (each minute and on return,
+   compares PID 0x31 km-since-clear with the trip's counted miles; adds the gap with fuel at `refMPG()`, tracked
+   in `trip.est` / `trip.estGal`, or `trip.away` when there's no average yet).
 
 9. **Background jobs take turns.** `job()` queues: pending-code / misfire checks (Drive Health, every 3 min) and the
    test-results load must never land in the middle of an All Systems scan (wrong module headers).

@@ -75,6 +75,19 @@ class BleTransport extends SerialBase {
     const name = dev.name || 'the adapter';
     dev.addEventListener('gattserverdisconnected', () => { if (this.onDisconnect) this.onDisconnect(); });
     if (this.onStatus) this.onStatus('Connecting to ' + name + '...');
+    return this._open(name);
+  }
+
+  // Connect to the same adapter again without the picker (e.g. after iOS paused the page and the link dropped).
+  async reconnect() {
+    if (!this.dev) throw new Error('No adapter to reconnect to');
+    this.abort = new Promise((_, rej) => { this._abortRej = rej; });
+    this.abort.catch(() => {});
+    return this._open(this.dev.name || 'the adapter');
+  }
+
+  async _open(name) {
+    const dev = this.dev;
     const busy = 'Couldn’t connect to ' + name + '. Another app may be using it: fully close Car Scanner (swipe it away), unplug the adapter for 10 seconds, plug it back in, then try again.';
     const server = await withTimeout(dev.gatt.connect(), 15000, busy, this.abort);
     if (this.onStatus) this.onStatus('Opening a channel to ' + name + '...');
@@ -88,13 +101,16 @@ class BleTransport extends SerialBase {
       try { chars = await withTimeout(svc.getCharacteristics(), 5000, 'timeout', this.abort); } catch (e) { if (e.name === 'NotFoundError') throw e; continue; }
       const rx = chars.filter((c) => c.properties.notify || c.properties.indicate);
       const tx = chars.filter((c) => c.properties.write || c.properties.writeWithoutResponse);
-      for (const r of rx) for (const t of tx) this.cands.push({ svc: svc.uuid, rx: r, tx: t });
+      for (const r of rx) for (const t of tx) this.cands.push({ svc: svc.uuid, rx: r, tx: t, key: svc.uuid + '|' + r.uuid + '|' + t.uuid });
     }
     if (!this.cands.length) throw new Error(name + ' has no data channel this app recognises. Is it an OBD adapter?');
-    this.ci = -1;
+    // the channel that worked last time goes first
+    if (this.goodKey) this.cands.sort((a, b) => (b.key === this.goodKey) - (a.key === this.goodKey));
+    this.rx = null; this.ci = -1;
     if (!(await this.nextChannel())) throw new Error('Couldn’t open a data channel on ' + name + '. Unplug it for 10 seconds and try again.');
     return dev.name || 'OBD adapter';
   }
+  markGood() { const c = this.cands[this.ci]; if (c) this.goodKey = c.key; }
 
   // Switch to the next candidate channel (used when the adapter doesn't answer on the current one).
   async nextChannel() {
@@ -198,6 +214,7 @@ const hasError = (L) => L.some((s) => /NODATA|UNABLETOCONNECT|ERROR|STOPPED|TIME
 
 // ---------------------------------------------------------------- PID decoders (metric)
 const PID_DEC = {
+  0x31: (d) => d[0] * 256 + d[1],   // km driven since codes were cleared (the truck's own distance counter)
   0x04: (d) => d[0] * 100 / 255,
   0x05: (d) => d[0] - 40,
   0x06: (d) => (d[0] - 128) * 100 / 128, 0x07: (d) => (d[0] - 128) * 100 / 128,
@@ -217,7 +234,7 @@ const PID_DEC = {
   0x46: (d) => d[0] - 40,
   0x5C: (d) => d[0] - 40,
 };
-const PID_LEN = { 0x0C: 2, 0x10: 2, 0x1F: 2, 0x42: 2 };
+const PID_LEN = { 0x0C: 2, 0x10: 2, 0x1F: 2, 0x31: 2, 0x42: 2 };
 
 // ---------------------------------------------------------------- mode 06 (SAE J1979 test results)
 // Unit and scaling IDs: [unit, scale, offset]. 0x80+ are signed.

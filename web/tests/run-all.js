@@ -8,6 +8,7 @@ const runs = [
   ['end-to-end, Web Bluetooth (Bluefy)', [R('e2e.js'), 'tacoma2007', '1.4b']],
   ['end-to-end, iPhone app bridge + gauges', [R('e2e.js'), 'tacoma2007', '1.4b', 'native']],
   ['connection: timeouts, channel fallback, cancel, Bluefy detection', [R('conn.js')]],
+  ['away from the app: keep screen on, auto-reconnect, missed miles', [R('away.js')]],
   ['vehicle photos, fuel & MPG', [R('feat.js')]],
   ['demo mode, both themes', [R('demo.js')]],
   ['tabs, swipe back, sheets, code lookup', [R('nav.js')]],

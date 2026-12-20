@@ -113,7 +113,7 @@ class RealBackend {
     this.t.onStatus = null;
     this.t.onDisconnect = () => onDisconnected();
     for (;;) {
-      try { await this.e.connect(status); return; }
+      try { await this.e.connect(status); if (this.t.markGood) this.t.markGood(); return; }
       catch (err) {
         if (this.cancelled) { const c = new Error('Cancelled'); c.name = 'NotFoundError'; throw c; }
         if (err.code !== 'NOANSWER') throw err;
@@ -125,6 +125,16 @@ class RealBackend {
     }
   }
   cancel() { this.cancelled = true; if (this.t.cancel) this.t.cancel(); else this.disconnect(); }
+  canReconnect() { return !!(this.t.reconnect && this.t.dev); }
+  async reconnect(status) {
+    this.cancelled = false;
+    this.t.onStatus = status;
+    await this.t.reconnect();
+    this.t.onStatus = null;
+    await this.e.connect(status);
+    if (this.t.markGood) this.t.markGood();
+  }
+  async distKm() { await this._func(); return this.e.sup[0x31] ? this.e.readPID(0x31) : null; }
   get vin() { return this.e.vin; }
   get protoDesc() { return this.e.protoDesc; }
   get chip() { return this.e.stn || this.e.id; }
@@ -165,6 +175,7 @@ class RealBackend {
 
 // ---------------------------------------------------------------- demo backend
 class DemoBackend {
+  async distKm() { return null; }
   constructor() {
     this.vin = '5TETU62N37Z412345'; this.protoDesc = 'ISO 15765-4 (CAN 11/500)'; this.chip = 'Demo adapter'; this.adapterName = 'Demo'; this.isCAN = true;
     this.T = 45; this.codesList = ['P0441', 'P0455', 'P0504']; this.abs = [{ code: 'C0200', status: 8 }, { code: 'C1249', status: 8 }];
@@ -480,6 +491,8 @@ async function connect(demo) {
   hud(demo ? 'Demo running' : 'Connected', demo ? 'i-gauge' : 'i-check');
   pollLoop();
   loadEngine();
+  keepAwake();
+  if (S.mode === 'live') setTimeout(odoCheck, 4000);
 }
 function resetData() {
   S.codes = null; S.ff = null; S.ready = null; S.mis = null; S.tests = null; S.scan = { state: 'intro', results: [], i: 0, n: 0, name: '' }; S.selMod = null; S.extra = [];
@@ -492,10 +505,11 @@ function disconnect() {
   if (F.trip) saveFuel();
   hlFinish(false, true);
   if (B) B.disconnect();
-  B = null; S.mode = 'off'; S.rec = false; resetData(); goHome(); renderHome(); closeSheet();
+  B = null; S.mode = 'off'; S.rec = false; resetData(); goHome(); renderHome(); closeSheet(); keepAwake();
 }
 function onDisconnected() {
   if (S.mode !== 'live') return;
+  if (B && B.canReconnect && B.canReconnect()) { reconnect(); return; }
   lgEnd();
   hlFinish(false, true);
   B = null; S.mode = 'off'; resetData(); goHome(); renderHome();
@@ -936,7 +950,12 @@ function renderMpg() {
           '</b><br><span style="font-size:13px">' + money(t.gal * (t.ppg || F.price)) + '</span></span></div>';
       }).join('') + '</div>';
     }
-    h += '<p class="foot">Live MPG is estimated from the engine’s airflow sensor (usually within about 10%). Trips only record while the app is open and connected. Log fill-ups for exact numbers.</p>';
+    const t = F.trip;
+    if (t && (t.est > 0.05 || t.away > 0.05)) {
+      h += '<p class="foot" style="text-align:left;margin:0 4px">' + (t.est > 0.05 ? 'Includes ' + t.est.toFixed(1) + ' mi you drove while the app was closed (fuel for those miles estimated from your average).' : '') +
+        (t.away > 0.05 ? ' ' + t.away.toFixed(1) + ' mi driven while away aren’t in the MPG yet: it needs a few miles of your own average first.' : '') + '</p>';
+    }
+    h += '<p class="foot">Live MPG is estimated from the engine’s airflow sensor (usually within about 10%). Keep the app on screen while driving; miles you drive with it closed are added from the truck’s own distance counter when you come back. Log fill-ups for exact numbers.</p>';
   } else if (mode === 'fills') {
     const r = fillMPGs(), vals = Object.values(r.mpg);
     const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
@@ -1695,6 +1714,8 @@ function settings() {
     h += '<div class="group"><button class="row tap" data-act="connect"><span class="grow" style="color:var(--blueT)">Connect Adapter</span></button><button class="row tap" data-act="demo"><span class="grow" style="color:var(--blueT)">Try Demo</span></button></div>';
   }
   h += '<div class="group"><button class="row tap" data-act="openAlerts"><span class="grow">Custom Alerts<span class="sub">' + (AL.rules.filter((r) => r.on).length ? AL.rules.filter((r) => r.on).length + ' on' : 'Set your own limits') + '</span></span><svg class="ic chev"><use href="#i-chev-r"/></svg></button></div>';
+  h += '<div class="cap">While driving</div><div class="group"><div class="row"><span class="grow">Keep screen on while connected</span><button class="switch tap' + (KA.on ? ' on' : '') + '" data-act="kaToggle" aria-label="Keep screen on while connected"><i></i></button></div></div>' +
+    '<p class="foot" style="text-align:left;margin:0 4px">iPhone pauses the app when the screen locks, and MPG stops counting. Leave this on (with the phone on a charger) for full trips.</p>';
   h += lgSettingsHtml();
   h += '<p class="foot">Works with Bluetooth LE OBD adapters (ELM327-compatible or OBDLink CX)' + (NativeTransport.available() ? '.' : ' in the Bluefy browser.') + '</p>';
   openSheet('Settings', h);
@@ -1783,6 +1804,10 @@ function lgTick(force) {
 }
 function lgEnd() { if (LG.started) { LG.started = false; try { nativePost({ op: 'gauges', action: 'end' }); } catch (e) { /* ignore */ } } }
 // Phone locked / app in the background: stop polling here and let the app take over.
+document.addEventListener('visibilitychange', () => {
+  keepAwake();
+  if (!document.hidden && S.mode === 'live') { F.lastT = 0; setTimeout(odoCheck, 1500); }
+});
 document.addEventListener('visibilitychange', async () => {
   if (!NativeTransport.available() || S.mode !== 'live' || !B) return;
   if (document.hidden) {
@@ -2222,9 +2247,119 @@ function renderRecs() {
     : '<div class="empty"><svg class="ic" style="color:var(--sec)"><use href="#i-recs"/></svg><b>No recordings yet</b>Tap Record on Live Data, or turn on an alert. Alerts save the minute around them.</div>';
 }
 
+
+// ---------------------------------------------------------------- miles driven while the app was away
+// Bluefy (and any web page) is paused by iOS when it isn't on screen, so live MPG can't count that driving.
+// The truck keeps its own distance counter (PID 0x31, km since codes were cleared). Each minute, and whenever
+// the app comes back, we compare it with what the trip counted and add the difference. Fuel for those miles is
+// estimated from your average MPG.
+const GAP = { busy: false, last: 0 };
+function refMPG() {
+  const t = F.trip;
+  if (t) { const mi = t.miles - (t.est || 0), g = t.gal - (t.estGal || 0); if (mi > 3 && g > 0.1) return mi / g; }
+  const fm = Object.values(fillMPGs().mpg); if (fm.length) return fm[fm.length - 1];
+  const past = F.trips.filter((x) => x.miles > 3 && x.gal > 0.1);
+  if (past.length) return past.reduce((s, x) => s + x.miles, 0) / past.reduce((s, x) => s + x.gal, 0);
+  return null;
+}
+async function odoCheck() {
+  if (GAP.busy || !B || !F.trip || S.mode !== 'live' || !B.distKm) return;
+  GAP.busy = true; GAP.last = Date.now();
+  try {
+    const km = await job(() => B.distKm());
+    if (km === null || km === undefined || isNaN(km) || !F.trip) return;
+    const t = F.trip, prev = t.d31, vin = (B && B.vin) || '';
+    if (prev && prev.vin === vin && km >= prev.km) {
+      const odoMi = (km - prev.km) / 1.609, counted = t.miles - prev.miles, missing = odoMi - counted;
+      // the counter moves in whole km, so ignore small differences
+      if (missing >= 1 && odoMi < 800) {
+        const ref = refMPG();
+        if (ref) {
+          const g = missing / ref;
+          t.miles += missing; t.gal += g; t.est = (t.est || 0) + missing; t.estGal = (t.estGal || 0) + g;
+          hud('Added ' + missing.toFixed(1) + ' mi you drove while away', 'i-check');
+        } else {
+          t.away = (t.away || 0) + missing;   // no average yet: show it, but keep it out of the MPG
+        }
+        t.last = Date.now(); updateFuelCard();
+        if (top() === 'mpg') renderMpg();
+      }
+    }
+    t.d31 = { km, miles: t.miles, vin };
+    saveFuel();
+  } catch (e) { /* keep going */ } finally { GAP.busy = false; }
+}
+
+// ---------------------------------------------------------------- keep the screen on while connected
+// If the phone auto-locks, iOS pauses the page and stops reading the truck.
+const KA = { on: store.get('keepAwake', '1') === '1', lock: null, vid: null };
+const KEEP_MP4 = 'data:video/mp4;base64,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';
+async function keepAwake() {
+  const want = KA.on && S.mode === 'live' && !document.hidden;
+  if (!want) {
+    if (KA.lock) { try { KA.lock.release(); } catch (e) { /* ignore */ } KA.lock = null; }
+    if (KA.vid) { try { KA.vid.pause(); } catch (e) { /* ignore */ } }
+    return;
+  }
+  if (KA.lock) return;
+  if (navigator.wakeLock && navigator.wakeLock.request) {
+    try {
+      KA.lock = await navigator.wakeLock.request('screen');
+      KA.lock.addEventListener('release', () => { KA.lock = null; });
+      return;
+    } catch (e) { KA.lock = null; }
+  }
+  // Older iOS web views: a tiny silent video playing on a loop keeps the screen from locking.
+  try {
+    if (!KA.vid) {
+      const v = document.createElement('video');
+      v.muted = true; v.loop = true; v.setAttribute('muted', ''); v.setAttribute('playsinline', ''); v.setAttribute('aria-hidden', 'true');
+      v.style.cssText = 'position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:0;bottom:0';
+      v.src = KEEP_MP4; document.body.appendChild(v); KA.vid = v;
+    }
+    const pr = KA.vid.play(); if (pr && pr.catch) pr.catch(() => {});
+  } catch (e) { /* not available */ }
+}
+
+// ---------------------------------------------------------------- reconnect after the link drops
+// When you switch apps, iOS may drop the Bluetooth link. Come back and the app reconnects to the same adapter
+// by itself (no device list), keeps the trip going, and adds the miles you missed.
+async function reconnect() {
+  const old = B;
+  if (!old || !old.canReconnect || !old.canReconnect()) return false;
+  lgEnd(); if (F.trip) saveFuel();
+  B = null; S.pending = old; S.mode = 'connecting';
+  S.status = 'Reconnecting to ' + (old.adapterName || 'the adapter') + '...'; F.lastT = 0;
+  keepAwake(); renderHome();
+  const until = Date.now() + 120000;
+  while (S.pending === old && Date.now() < until) {
+    if (!document.hidden) {
+      try {
+        await old.reconnect((s) => { if (S.pending === old) { S.status = s; renderHome(); } });
+        if (S.pending !== old) return false;
+        S.pending = null; B = old; S.mode = 'live'; S.status = '';
+        hud('Reconnected', 'i-check'); renderHome(); keepAwake();
+        pollLoop(); odoCheck();
+        return true;
+      } catch (e) {
+        if (S.pending !== old) return false;
+        S.status = 'Reconnecting to ' + (old.adapterName || 'the adapter') + '... (make sure the truck is on)'; renderHome();
+      }
+    }
+    await sleep(4000);
+  }
+  if (S.pending !== old) return false;
+  S.pending = null; S.mode = 'off'; S.status = '';
+  try { old.disconnect(); } catch (e) { /* ignore */ }
+  hlFinish(false, true); resetData(); goHome(); renderHome(); keepAwake();
+  alertBox({ title: 'Adapter disconnected', msg: 'Couldn’t reconnect. Check the adapter is plugged in and the truck is on, then connect again. Your trip is saved.', cancel: false });
+  return false;
+}
+
 // ---------------------------------------------------------------- refresh
 function updateAll() {
   fuelTick();
+  if (S.mode === 'live' && Date.now() - GAP.last > 60000) odoCheck();
   lgTick();
   hlDeep();
   alSnaps();
@@ -2261,6 +2396,7 @@ const ACT = {
   saveFill: (el) => saveFill(el),
   deleteFill: (el) => alertBox({ title: 'Delete this fill-up?', ok: 'Delete', dest: true, onOk: () => { F.fills = F.fills.filter((f) => f.id !== el.dataset.id); saveFuel(); closeSheet(); renderMpg(); updateFuelCard(); } }),
   toggleSwitch: (el) => el.classList.toggle('on'),
+  kaToggle: () => { KA.on = !KA.on; store.set('keepAwake', KA.on ? '1' : '0'); keepAwake(); settings(); },
   lgToggle: () => { LG.on = !LG.on; store.set('lg.on', LG.on ? '1' : '0'); if (!LG.on) lgEnd(); else lgTick(true); settings(); },
   lgSlot: (el) => {
     const i = +el.dataset.i;
@@ -2277,7 +2413,7 @@ const ACT = {
   cancelConnect: () => {
     const b = S.pending; S.pending = null;
     if (b) { try { b.cancel ? b.cancel() : b.disconnect(); } catch (e) { /* ignore */ } }
-    S.mode = 'off'; S.status = ''; renderHome();
+    S.mode = 'off'; S.status = ''; renderHome(); keepAwake();
   },
   disconnect,
   settings, closeSheet,
@@ -2364,5 +2500,5 @@ document.addEventListener('input', (e) => { if (e.target.id === 'dtcq') renderDt
 if (!navigator.bluetooth && !NativeTransport.available()) {
   $('.foot').innerHTML = 'Bluetooth isn’t available in this browser. Open this page in <b>Bluefy</b> to connect an adapter. The demo works anywhere.';
 }
-window.__scanner = { S, D, H, HT, F, HL, AL, getRECS: () => RECS, connect, push, pop, selectTab, ACT, getVEH: () => VEH };
+window.__scanner = { S, D, H, HT, F, HL, AL, KA, getRECS: () => RECS, getB: () => B, odoCheck, refMPG, connect, push, pop, selectTab, ACT, getVEH: () => VEH };
 })();
