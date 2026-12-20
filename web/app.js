@@ -106,7 +106,10 @@ const pct = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
 
 // ---------------------------------------------------------------- real backend
 class RealBackend {
-  constructor() { this.t = NativeTransport.available() ? new NativeTransport() : new BleTransport(); this.e = new Elm(this.t); this.a = new AllSystems(this.e); this.adapterName = ''; }
+  constructor() {
+    this.t = NativeTransport.available() ? new NativeTransport() : new BleTransport(); this.e = new Elm(this.t); this.a = new AllSystems(this.e); this.adapterName = '';
+    this.t.onRegrant = (d) => natRegrant(this, d);
+  }
   async connect(status) {
     this.t.onStatus = status;
     this.adapterName = await this.t.connect();
@@ -493,6 +496,7 @@ async function connect(demo) {
   loadEngine();
   keepAwake();
   if (S.mode === 'live') setTimeout(odoCheck, 4000);
+  if (NAT.on && S.mode === 'live') { try { nativePost({ op: 'trip', action: 'state' }); } catch (e) { /* ignore */ } }   // show the app's trip right away
 }
 function resetData() {
   S.codes = null; S.ff = null; S.ready = null; S.mis = null; S.tests = null; S.scan = { state: 'intro', results: [], i: 0, n: 0, name: '' }; S.selMod = null; S.extra = [];
@@ -886,6 +890,7 @@ function fuelRate() {
   return null;
 }
 function fuelTick() {
+  if (natLive()) { if (!document.hidden) natReadings(); return; }   // the app's trip engine adds it up
   if (!F.trip || !(S.mode === 'live' || S.mode === 'demo')) return;
   const now = performance.now();
   if (!F.lastT) { F.lastT = now; return; }
@@ -940,7 +945,8 @@ function renderMpg() {
       '<div class="stats4">' + ['Trip MPG|mpg-trip', 'Distance|mpg-mi', 'Fuel used|mpg-gal', 'Trip cost|mpg-cost', 'Idle time|mpg-idle', 'Cost / mile|mpg-cpm']
         .map((x) => { const p = x.split('|'); return '<div class="stat"><span class="cap in">' + p[0] + '</span><b class="num" id="' + p[1] + '">—</b></div>'; }).join('') + '</div>' +
       '<div class="chart" style="height:120px"><svg id="mpgsvg" viewBox="0 0 360 120" preserveAspectRatio="none"></svg></div>' +
-      '<div class="btns"><button class="btn tap" data-act="newTrip">Start New Trip</button><button class="btn tap" data-act="setPrice">Gas $' + F.price.toFixed(2) + '/gal</button></div>';
+      '<div class="btns"><button class="btn tap" data-act="newTrip">Start New Trip</button><button class="btn tap" data-act="setPrice">Gas $' + F.price.toFixed(2) + '/gal</button></div>' +
+      (NAT.on && F.trip && F.trip.native ? '<div class="btns"><button class="btn tap" data-act="exportTrip">Export Trip Log (CSV)</button></div>' : '');
     const recent = F.trips.slice(-6).reverse();
     if (recent.length) {
       h += '<div class="cap">Recent trips</div><div class="group">' + recent.map((t) => {
@@ -951,6 +957,10 @@ function renderMpg() {
       }).join('') + '</div>';
     }
     const t = F.trip;
+    if (t && t.native && (t.gaps > 0 || t.gapMiles > 0.05)) {
+      h += '<p class="foot" style="text-align:left;margin:0 4px">' + t.gaps + ' break' + (t.gaps === 1 ? '' : 's') + ' in the readings (' + Math.round((t.gapSecs || 0) / 60) + ' min' +
+        (t.gapMiles > 0.05 ? ', ' + t.gapMiles.toFixed(1) + ' mi on the truck’s counter' : '') + '). That time isn’t counted in the MPG: nothing is guessed.</p>';
+    }
     if (t && (t.est > 0.05 || t.away > 0.05)) {
       h += '<p class="foot" style="text-align:left;margin:0 4px">' + (t.est > 0.05 ? 'Includes ' + t.est.toFixed(1) + ' mi you drove while the app was closed (fuel for those miles estimated from your average).' : '') +
         (t.away > 0.05 ? ' ' + t.away.toFixed(1) + ' mi driven while away aren’t in the MPG yet: it needs a few miles of your own average first.' : '') + '</p>';
@@ -1716,6 +1726,7 @@ function settings() {
   h += '<div class="group"><button class="row tap" data-act="openAlerts"><span class="grow">Custom Alerts<span class="sub">' + (AL.rules.filter((r) => r.on).length ? AL.rules.filter((r) => r.on).length + ' on' : 'Set your own limits') + '</span></span><svg class="ic chev"><use href="#i-chev-r"/></svg></button></div>';
   h += '<div class="cap">While driving</div><div class="group"><div class="row"><span class="grow">Keep screen on while connected</span><button class="switch tap' + (KA.on ? ' on' : '') + '" data-act="kaToggle" aria-label="Keep screen on while connected"><i></i></button></div></div>' +
     '<p class="foot" style="text-align:left;margin:0 4px">iPhone pauses the app when the screen locks, and MPG stops counting. Leave this on (with the phone on a charger) for full trips.</p>';
+  h += natSettingsHtml();
   h += lgSettingsHtml();
   h += '<p class="foot">Works with Bluetooth LE OBD adapters (ELM327-compatible or OBDLink CX)' + (NativeTransport.available() ? '.' : ' in the Bluefy browser.') + '</p>';
   openSheet('Settings', h);
@@ -1750,6 +1761,8 @@ const LG_ITEMS = {
   rpm: { n: 'RPM', pids: ['rpm'] },
   speed: { n: 'Speed', pids: ['speed'] },
   fuel: { n: 'Fuel level', pids: ['fuel'] },
+  dist: { n: 'Distance', pids: 'fuel' },
+  time: { n: 'Trip time', pids: 'fuel' },
   oil: { n: 'Oil temp', pids: ['oil'] },
   iat: { n: 'Intake temp', pids: ['iat'] },
   load: { n: 'Engine load', pids: ['load'] },
@@ -1796,37 +1809,13 @@ function lgCfg() {
     labels: LG.keys.map((k) => LG_ITEMS[k].n) };
 }
 function lgTick(force) {
-  if (!lgActive() || LG.paused) return;
+  if (NAT.on || !lgActive() || LG.paused) return;   // the app's engine fills the card itself
   const now = Date.now();
   if (!force && now - LG.last < 1000) return;
   LG.last = now; LG.started = true;
   try { nativePost({ op: 'gauges', action: 'update', vehicle: vehicleName(), items: LG.keys.map(lgItem), alert: lgAlert() || '', cfg: lgCfg() }); } catch (e) { /* ignore */ }
 }
-function lgEnd() { if (LG.started) { LG.started = false; try { nativePost({ op: 'gauges', action: 'end' }); } catch (e) { /* ignore */ } } }
-// Phone locked / app in the background: stop polling here and let the app take over.
-document.addEventListener('visibilitychange', () => {
-  keepAwake();
-  if (!document.hidden && S.mode === 'live') { F.lastT = 0; setTimeout(odoCheck, 1500); }
-});
-document.addEventListener('visibilitychange', async () => {
-  if (!NativeTransport.available() || S.mode !== 'live' || !B) return;
-  if (document.hidden) {
-    LG.paused = true; S.busy++;
-    const t0 = Date.now(); while (S.inRead && Date.now() - t0 < 2500) await sleep(20);
-    if (F.trip) saveFuel();
-    try { nativePost({ op: 'gauges', action: 'handoff', cfg: lgCfg(), enabled: LG.on }); } catch (e) { /* ignore */ }
-  } else if (LG.paused) {
-    // the app normally calls __gaugesResume with the trip totals; don't stay paused if it doesn't
-    setTimeout(() => { if (LG.paused && !document.hidden) window.__gaugesResume('{}'); }, 3000);
-  }
-});
-window.__gaugesResume = (j) => {
-  let d = {}; try { d = typeof j === 'string' ? JSON.parse(j || '{}') : (j || {}); } catch (e) { d = {}; }
-  if (F.trip && d.miles > 0) { F.trip.miles += d.miles; F.trip.gal += d.gal || 0; F.trip.secs += d.secs || 0; F.trip.last = Date.now(); saveFuel(); }
-  F.lastT = 0;
-  if (LG.paused) { LG.paused = false; S.busy = Math.max(0, S.busy - 1); }
-  lgTick(true);
-};
+function lgEnd() { if (NAT.on) return; if (LG.started) { LG.started = false; try { nativePost({ op: 'gauges', action: 'end' }); } catch (e) { /* ignore */ } } }
 function lgSettingsHtml() {
   if (!NativeTransport.available()) return '<div class="cap">CarPlay & Lock Screen</div><div class="group"><div class="row"><span class="grow">Live gauges</span><span class="val">iPhone app only</span></div></div>' +
     '<p class="foot" style="text-align:left;margin:0 4px">In the installed iPhone app, four gauges you pick show on your CarPlay Dashboard and Lock Screen while you drive.</p>';
@@ -2263,6 +2252,7 @@ function refMPG() {
   return null;
 }
 async function odoCheck() {
+  if (NAT.on) return;   // the app's engine measures missed distance itself (and never estimates fuel)
   if (GAP.busy || !B || !F.trip || S.mode !== 'live' || !B.distKm) return;
   GAP.busy = true; GAP.last = Date.now();
   try {
@@ -2321,6 +2311,12 @@ async function keepAwake() {
   } catch (e) { /* not available */ }
 }
 
+// coming back to the page: re-take the wake lock, check the truck's distance counter (Bluefy)
+document.addEventListener('visibilitychange', () => {
+  keepAwake();
+  if (!document.hidden && S.mode === 'live') { F.lastT = 0; setTimeout(odoCheck, 1500); }
+});
+
 // ---------------------------------------------------------------- reconnect after the link drops
 // When you switch apps, iOS may drop the Bluetooth link. Come back and the app reconnects to the same adapter
 // by itself (no device list), keeps the trip going, and adds the miles you missed.
@@ -2356,6 +2352,119 @@ async function reconnect() {
   return false;
 }
 
+
+// ---------------------------------------------------------------- iPhone app: the native trip engine
+// In the installed app (not Bluefy) TripEngine.swift owns the trip: it keeps logging with the phone locked or
+// another app open, saves trips to the phone, and drives the Live Activity. The page:
+// - holds a lease on the adapter line while on screen (renewed every second; released when hidden),
+// - sends each round of its readings to the engine (op 'readings'), which adds up distance and fuel,
+// - shows the engine's trip (onTrip, about once a second), and follows its link state (reconnecting / up).
+// Demo mode and Bluefy keep the page's own trip math.
+const NAT = { on: NativeTransport.available(), j: null, held: null, cfgSent: '', resumed: false, logging: true, initing: false };
+const natLive = () => NAT.on && S.mode === 'live';
+function natCfg() {
+  const c = lgCfg();
+  delete c.miles; delete c.gal;
+  c.enabled = LG.on; c.vin = (B && B.vin) || '';
+  c.sup = B && B.e && B.e.sup ? Object.keys(B.e.sup).filter((k) => B.e.sup[k]).map(Number) : [];
+  return c;
+}
+function natReadings() {
+  const v = {}, now = Date.now();
+  ['speed', 'maf', 'map', 'rpm', 'iat', 'cool', 'volt', 'load', 'tps', 'fuel', 'oil'].forEach((k) => {
+    if (D[k] === undefined || D[k] === null || isNaN(D[k])) return;
+    const h = HT[k], t = h && h.length ? h[h.length - 1][0] : now;
+    v[k] = [D[k], Math.max(0, now - t)];
+  });
+  // lgAlert includes your custom alerts, so they keep showing on the card while the page is reading
+  if (Object.keys(v).length) { try { nativePost({ op: 'readings', v, alert: lgAlert() || '' }); } catch (e) { /* ignore */ } }
+}
+if (NAT.on) {
+  setInterval(() => {
+    const real = (x) => !!x && x instanceof RealBackend;
+    const busyLinking = S.mode === 'connecting' && (real(S.pending) || NAT.held);
+    if (!document.hidden && ((S.mode === 'live' && real(B)) || busyLinking)) { try { nativePost({ op: 'lease', on: true }); } catch (e) { /* ignore */ } }
+    if (S.mode === 'live' && B) {
+      const c = JSON.stringify(natCfg());
+      if (c !== NAT.cfgSent) { NAT.cfgSent = c; try { nativePost({ op: 'config', cfg: JSON.parse(c) }); } catch (e) { /* ignore */ } }
+    }
+  }, 1000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (B && B.t && B.t.releaseLease) B.t.releaseLease(); }
+    else { try { nativePost({ op: 'trip', action: 'state' }); } catch (e) { /* ignore */ } }
+  });
+  setTimeout(() => { try { nativePost({ op: 'trip', action: 'state' }); } catch (e) { /* ignore */ } }, 300);
+}
+window.__nativeBle = Object.assign(window.__nativeBle || {}, {
+  onTrip: (j) => natTrip(j),
+  onLinkState: (st) => natLink(st),
+});
+function natTrip(j) {
+  if (typeof j === 'string') { try { j = JSON.parse(j); } catch (e) { return; } }
+  if (!j || !j.trip) return;
+  NAT.j = j; NAT.logging = j.logging !== false;
+  const demoing = S.mode === 'demo' || (S.pending && S.pending instanceof DemoBackend);
+  if (!demoing) {
+    const t = j.trip;
+    F.trip = Object.assign(F.trip || {}, { id: t.id, start: t.start, last: t.last, miles: t.miles, gal: t.gal, secs: t.secs, idle: t.idle,
+      ppg: t.ppg, gapMiles: t.gapMiles, gapSecs: t.gapSecs, gaps: t.gaps, est: 0, estGal: 0, away: 0, native: true });
+    F.trips = (j.recent || []).map((x) => ({ id: x.id, start: x.start, last: x.last, miles: x.miles, gal: x.gal, secs: x.secs, idle: x.idle, ppg: x.ppg, gapMiles: x.gapMiles }));
+    if (S.mode === 'live') {
+      F.inst = j.inst === null || j.inst === undefined ? null : j.inst; F.gph = j.gph;
+      pushH('mpg', F.inst === null ? 0 : F.inst);
+    }
+    updateFuelCard();
+    if (top() === 'mpg') updateMpg();
+  }
+  // the page was reloaded (or reopened) while the app stayed linked to the adapter: pick the session back up
+  if (!NAT.resumed) { NAT.resumed = true; if (S.mode === 'off' && j.link === 'up') { connect(false); return; } }
+  if (j.link === 'reconnecting' && S.mode === 'live') natLink('reconnecting');
+  else if (j.link === 'up' && NAT.held) natLink('up');
+}
+async function natLink(st) {
+  if (st === 'reconnecting') {
+    if (B && B.t) B.t.leased = false;
+    if (S.mode === 'live' && B) {
+      lgEnd(); NAT.held = B; B = null; S.pending = NAT.held; S.mode = 'connecting';
+      S.status = 'Reconnecting to ' + (NAT.held.adapterName || 'the adapter') + '...'; F.lastT = 0; renderHome();
+    }
+    return;
+  }
+  if (st !== 'up' || !NAT.held || S.pending !== NAT.held || NAT.initing) return;
+  const b = NAT.held; NAT.initing = true;
+  try {
+    S.status = 'Setting up the adapter...'; renderHome();
+    await b.e.connect((x) => { if (S.pending === b) { S.status = x; renderHome(); } });
+    if (S.pending !== b) return;
+    NAT.held = null; S.pending = null; B = b; S.mode = 'live'; S.status = '';
+    hud('Reconnected', 'i-check'); renderHome(); pollLoop();
+  } catch (e) {
+    if (S.pending === b) {
+      NAT.held = null; S.pending = null; S.mode = 'off'; S.status = '';
+      try { b.disconnect(); } catch (er) { /* ignore */ }
+      resetData(); goHome(); renderHome();
+      alertBox({ title: 'Adapter disconnected', msg: 'The adapter came back but didn’t answer. Turn the truck on, then connect again. Your trip is saved.', cancel: false });
+    }
+  } finally { NAT.initing = false; }
+}
+// The app used the adapter while the page was away: it reset the adapter to plain OBD-II settings, so forget
+// which module header the page had selected. If the adapter restarted, set it up again from scratch.
+function natRegrant(b, d) {
+  const e = b.e;
+  e.selTx = 0; e.selExt = -1; e.extUsed = false; e.enhActive = false;
+  if (d.reinit && B === b && S.mode === 'live' && !NAT.initing) {
+    NAT.initing = true;
+    job(() => e.connect(() => {})).catch(() => {}).finally(() => { NAT.initing = false; });
+  }
+}
+function natSettingsHtml() {
+  if (!NAT.on) return '';
+  return '<div class="cap">Background logging</div><div class="group"><div class="row"><span class="grow">Keep logging when the app isn’t open</span>' +
+    '<button class="switch tap' + (NAT.logging ? ' on' : '') + '" data-act="natLogging" aria-label="Keep logging when the app isn’t open"><i></i></button></div></div>' +
+    '<p class="foot" style="text-align:left;margin:0 4px">With the phone locked or another app open, Scanner keeps reading the truck and adding to your trip. ' +
+    'It reconnects by itself when you start the truck. Tap Disconnect to stop it until you connect again.</p>';
+}
+
 // ---------------------------------------------------------------- refresh
 function updateAll() {
   fuelTick();
@@ -2388,7 +2497,12 @@ const ACT = {
   },
   removePhoto: () => { if (VEH) { store.set(photoKey(VEH.vin), ''); VEH.useOwn = true; saveVeh(VEH); vehicleSheet(); renderHome(); } },
   setPaint: (el) => { if (!VEH) return; VEH.paint = el.dataset.c; saveVeh(VEH); vehicleSheet(); renderHome(); },
-  newTrip: () => { archiveTrip(false); renderMpg(); updateFuelCard(); },
+  newTrip: () => {
+    if (NAT.on && S.mode !== 'demo') { try { nativePost({ op: 'trip', action: 'new' }); } catch (e) { /* ignore */ } hud('New trip started', 'i-pump'); return; }
+    archiveTrip(false); renderMpg(); updateFuelCard();
+  },
+  exportTrip: () => { try { nativePost({ op: 'trip', action: 'export', id: F.trip && F.trip.id }); } catch (e) { /* ignore */ } },
+  natLogging: () => { NAT.logging = !NAT.logging; try { nativePost({ op: 'trip', action: 'logging', on: NAT.logging }); } catch (e) { /* ignore */ } settings(); },
   setPrice: () => priceSheet(),
   savePrice: () => { const x = parseFloat($('#gp').value); if (x > 0) { F.price = x; store.set('fuel.price', String(x)); } closeSheet(); renderMpg(); updateFuelCard(); },
   addFill: () => fillSheet(null),
@@ -2413,6 +2527,7 @@ const ACT = {
   cancelConnect: () => {
     const b = S.pending; S.pending = null;
     if (b) { try { b.cancel ? b.cancel() : b.disconnect(); } catch (e) { /* ignore */ } }
+    NAT.held = null;
     S.mode = 'off'; S.status = ''; renderHome(); keepAwake();
   },
   disconnect,

@@ -15,6 +15,8 @@ struct GaugeAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         var items: [Item]
         var alert: String
+        /// "" when reading normally; otherwise "Reconnecting…", "Truck off" or "Not connected".
+        var status: String = ""
     }
 
     var vehicle: String

@@ -6,6 +6,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
 
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Start the trip engine and Bluetooth before any UI: iOS may have relaunched the app in the background to
+        // finish a pending connection to the adapter (Bluetooth state restoration).
+        _ = TripEngine.shared
+        BLEBridge.shared.startAtLaunch()
         let w = UIWindow(frame: UIScreen.main.bounds)
         w.backgroundColor = .black
         w.rootViewController = WebViewController()

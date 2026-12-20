@@ -153,8 +153,9 @@ class NativeTransport extends SerialBase {
       !(typeof navigator !== 'undefined' && navigator.bluetooth));
   }
   constructor() {
-    super(); this.pending = null;
-    window.__nativeBle = {
+    super(); this.pending = null; this.leased = false; this.leaseWaiters = [];
+    // Only this transport's callbacks; page-wide ones (onTrip, onLinkState) are set in app.js.
+    window.__nativeBle = Object.assign(window.__nativeBle || {}, {
       onStatus: (s) => { if (this.onStatus) this.onStatus(s); },
       onConnected: (n) => { const p = this.pending; this.pending = null; if (p) p.res(n || 'OBD adapter'); },
       onError: (m) => {
@@ -163,13 +164,36 @@ class NativeTransport extends SerialBase {
       },
       onData: (s) => this._onText(s),
       onDisconnect: () => { if (this.onDisconnect) this.onDisconnect(); },
-      onResume: (j) => { this.buf = ''; if (typeof window.__gaugesResume === 'function') window.__gaugesResume(j); },
-    };
+      // The app's trip engine lends the adapter line to the page while it's on screen (see ObdLink.swift).
+      onLease: (j) => {
+        let d = j; if (typeof j === 'string') { try { d = JSON.parse(j); } catch (e) { d = {}; } }
+        this.leased = !!(d && d.granted);
+        if (d && d.reinit) this.reinit = true;
+        this.buf = '';
+        if (this.leased && d && (d.touched || d.reinit) && this.onRegrant) this.onRegrant(d);
+        const w = this.leaseWaiters; this.leaseWaiters = []; w.forEach((f) => f());
+      },
+    });
   }
+  ensureLease() {
+    if (this.leased) return Promise.resolve(true);
+    return new Promise((res) => {
+      let done = false; const fin = () => { if (!done) { done = true; res(this.leased); } };
+      this.leaseWaiters.push(fin);
+      // a hidden page never asks: the app is reading the truck then
+      if (!(typeof document !== 'undefined' && document.hidden)) { try { this._post({ op: 'lease', on: true }); } catch (e) { /* ignore */ } }
+      setTimeout(fin, 4000);
+    });
+  }
+  releaseLease() { this.leased = false; try { this._post({ op: 'lease', on: false }); } catch (e) { /* ignore */ } }
   _post(m) { nativePost(m); }
   connect() { return new Promise((res, rej) => { this.pending = { res, rej }; this._post({ op: 'connect' }); }); }
   disconnect() { try { this._post({ op: 'disconnect' }); } catch (e) { /* ignore */ } }
-  _write(str) { this._post({ op: 'write', data: str }); }
+  async _write(str) {
+    if (!this.leased) await this.ensureLease();   // the app may be reading the truck itself right now
+    if (!this.leased) return;                      // still not ours: the request just times out
+    this._post({ op: 'write', data: str });
+  }
 }
 
 // ---------------------------------------------------------------- helpers

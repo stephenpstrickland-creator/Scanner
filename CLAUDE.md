@@ -38,13 +38,20 @@ web/            the app (single-page, vanilla JS, no framework, no bundler)
   test_core.js  core.js against the simulator
   tests/        jsdom end-to-end tests (see Testing)
 index.html      GENERATED. GitHub Pages serves it (Bluefy URL) and the iOS build bundles it. Commit it.
-ios/            native wrapper, built by XcodeGen on GitHub Actions (no local Mac needed)
-  project.yml   targets: Scanner (app, iOS 16.2) + ScannerGauges (widget extension, iOS 18)
-  Sources/      AppDelegate, WebViewController (WKWebView + message bridge), BLEBridge (CoreBluetooth),
-                LiveGauges (ActivityKit), GaugePoller (reads gauges itself while the phone is locked)
+ios/            native wrapper, built by XcodeGen on GitHub Actions (no local Mac needed). See docs/NATIVE_APP.md.
+  project.yml   targets: Scanner (app + LIVE_ACTIVITY, iOS 16.2), ScannerBasic (same app, no extension),
+                ScannerGauges (widget extension, iOS 18)
+  Engine/       pure Swift, no UIKit/CoreBluetooth: ElmText (reply parsing), TripMeter (trip math, gaps,
+                PID 0x31), GaugeFormat (card text). Unit tests: EngineTests/ via Package.swift (`swift test`).
+  Sources/      AppDelegate (starts TripEngine + BLEBridge before UI), WebViewController (WKWebView + bridge),
+                BLEBridge (CoreBluetooth link, pending reconnect, state restoration), ObdLink (page/app take turns
+                on the line), TripEngine (background polling, trip, card, page sync), TripStore (files),
+                LiveGauges (ActivityKit; stub in Basic)
   Shared/       GaugeAttributes (Live Activity model, in both targets)
   Gauges/       the Live Activity UI (Lock Screen, CarPlay Dashboard = .small family, Dynamic Island)
-.github/workflows/Build.yml   on push to main: xcodegen, unsigned xcodebuild, Scanner.ipa -> release "latest"
+docs/NATIVE_APP.md   iPhone app architecture, device testing checklist, iOS limits, SideStore steps
+.github/workflows/Build.yml   swift test, xcodegen, unsigned builds of both apps + content checks; on main: Scanner.ipa +
+                              ScannerBasic.ipa -> release "latest" (build/* branches: no release)
 ```
 
 ## Build, test, ship
@@ -55,23 +62,28 @@ ios/            native wrapper, built by XcodeGen on GitHub Actions (no local Ma
 - Push to `main` and two things happen: GitHub Pages updates the Bluefy URL
   (https://stephenpstrickland-creator.github.io/Scanner/, cached up to ~10 min), and Actions builds
   https://github.com/stephenpstrickland-creator/Scanner/releases/download/latest/Scanner.ipa
-- **Swift can't be compiled on Windows.** After touching `ios/`, push and check the Actions run (`gh run watch`).
-  A failed build leaves the previous release in place.
+- **Swift can't be compiled on Windows.** After touching `ios/`, push to a `build/<name>` branch first: Actions runs
+  `swift test`, builds both apps and checks their contents, but only `main` publishes the release
+  (Scanner.ipa + ScannerBasic.ipa). A failed build leaves the previous release in place.
 
 ## Testing
 `web/tests/run-all.js` runs:
 - `test_core.js`: ELM/ISO-TP/UDS/KWP logic vs the simulator
 - `tests/health.js`: Drive Health vs synthetic 25-minute drives, one per fault, plus a healthy drive that must stay quiet
 - `tests/e2e.js tacoma2007 1.4b [native]`: the full UI in jsdom over a fake Web Bluetooth device (or the fake
-  iPhone bridge with `native`, which also checks the CarPlay gauge feed, lock hand-off and resume)
+  iPhone bridge with `native`, which also checks readings/config sent to the trip engine, lease release on lock,
+  the engine's trip on screen, export / new trip / logging switch)
 - `tests/conn.js`: hanging adapter, silent first channel, Cancel, all-silent, and **Bluefy detection**
 - `tests/away.js`: keep-screen-on (wake lock + silent video fallback), auto-reconnect (waits while hidden, same
   adapter, same trip), and miles driven with the app closed filled in from PID 0x31
+- `tests/natapp.js`: iPhone app with a fake trip engine: lease before writing, header reset on hand-back, reinit after
+  an adapter restart, reconnecting UI, resume after a page reload, demo kept separate
+- `ios/EngineTests` (`swift test`, CI only): reply parsing, trip math (never fills gaps), gauge text
 - `tests/feat.js`: vehicle lookup/photos (mocked fetch), fuel & MPG, fill-ups
 - `tests/demo.js`: demo mode in both themes, checks for page errors
 - `tests/nav.js`: tab bar, per-tab stacks, badge, offline code lookup, swipe back, sheet drag, remembered tab
 
-Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, getRECS, ACT, connect, push, pop, selectTab, getVEH` for tests.
+Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, KA, getRECS, getB, odoCheck, refMPG, ACT, connect, push, pop, selectTab, getVEH` for tests.
 
 ## Things that bit us (don't undo these)
 1. **Bluefy has its own `window.webkit.messageHandlers.ble`.** The iPhone app's bridge is named `scannerApp`, and
@@ -82,15 +94,18 @@ Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, g
 3. **Try every notify/write channel.** If ATZ/ATI get no answer (`err.code === 'NOANSWER'`), RealBackend calls
    `nextChannel()` before giving up.
 4. **Native bridge contract** (page -> `nativePost({op, ...})`, app -> `window.__nativeBle.*`):
-   - ops: `connect`, `write`, `disconnect`, `fetch` (host allow-list in WebViewController), `share`, `theme`,
-     `gauges` (`update` | `handoff` | `end`)
-   - callbacks: `onStatus`, `onConnected`, `onError`, `onData`, `onDisconnect`, `onResume(json)`
+   - ops: `connect` (answers at once if already linked), `write`, `disconnect` (stops logging + reconnecting),
+     `lease` {on}, `readings` {v: {key: [value, ageMs]}, alert}, `config` {cfg: lgCfg + enabled, vin, sup},
+     `trip` {action: state | new | export | logging}, `fetch` (host allow-list), `share`, `theme`
+   - callbacks: `onStatus`, `onConnected`, `onError`, `onData`, `onDisconnect` (gave up), `onLinkState`
+     ('reconnecting' | 'up'), `onLease` {granted, touched, reinit}, `onTrip` {trip, inst, link, recent, logging...}
    - Change both sides together.
-5. **CarPlay gauges:** a Live Activity can only *start* while the app is on screen; updates work in the
-   background. When the page hides, it pauses polling (`S.busy++`) and sends `handoff`. BLEBridge then enters
-   `nativeMode` (drops page writes, routes data to GaugePoller), and on return hands back miles/gallons via
-   `onResume`. GaugePoller duplicates the formatting and alert rules in app.js (`lgItem` / `lgAlert`), so keep them
-   in sync. Needs `UIBackgroundModes: bluetooth-central`.
+5. **In the iPhone app, TripEngine.swift owns the trip** (`natLive()` in app.js; the page's `fuelTick` only
+   forwards readings). The page writes only while it holds the lease (`NativeTransport._write` waits for it;
+   a hidden page never asks). When the app had the line it resets the adapter (`ATD...`), so `natRegrant` clears
+   the page's cached module header. Background waits must stay short (iOS suspends an app with no Bluetooth
+   traffic). GaugeFormat.swift duplicates `lgItem` / `lgAlert`; keep them in sync. Bluefy and demo mode keep the
+   page's own trip math.
 6. **Scope is read-only diagnostics plus code clearing.** No resets, coding, adaptations or actuator tests.
    Clearing ABS on older Toyotas wipes the VSC zero-point (C1336), and the app warns about it.
 7. **Images:** don't bundle copyrighted photos (dealer/listing sites). Runtime sources only: NHTSA (public domain)
@@ -108,7 +123,7 @@ Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, g
 
 9. **Background jobs take turns.** `job()` queues: pending-code / misfire checks (Drive Health, every 3 min) and the
    test-results load must never land in the middle of an All Systems scan (wrong module headers).
-   Drive Health only runs while the page is active; GaugePoller does not run its checks with the phone locked yet.
+   Drive Health and custom alerts only run while the page is active; TripEngine doesn't run them in the background.
 
 ## Style
 Vanilla JS, small functions, no new dependencies in the shipped page (it must stay one self-contained HTML file
