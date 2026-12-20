@@ -6,13 +6,13 @@ const { JSDOM } = require('jsdom'); const fs = require('fs'); const { spawn } = 
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const car = process.argv[2] || 'tacoma2007', ver = process.argv[3] || '1.4b', NATIVE = process.argv[4] === 'native';
 const sim = spawn(PY, ['-I', path.join(ROOT, 'web', 'sim_car.py'), car, '--elm', ver]);
-let gauges = [], notify = null, txbuf = '', log = [], shared = null, theme = null;
+let gauges = [], nat = { readings: [], config: [], trip: [], lease: [], disconnect: 0 }, notify = null, txbuf = '', log = [], shared = null, theme = null;
 sim.stdout.on('data', (d) => { const s = d.toString('latin1'); for (let i = 0; i < s.length; i += 20) { const part = s.slice(i, i + 20); const dv = new DataView(new Uint8Array([...part].map((c) => c.charCodeAt(0))).buffer); setTimeout(() => { if (NATIVE) { dom.window.__nativeBle && dom.window.__nativeBle.onData(part); } else if (notify) notify({ target: { value: dv } }); }, 2); } });
 const rx = { properties: { notify: true }, startNotifications: async () => {}, addEventListener: (ev, fn) => { notify = fn; } };
 const tx = { properties: { write: true }, writeValueWithResponse: async (b) => { txbuf += Buffer.from(b).toString('latin1'); let i; while ((i = txbuf.indexOf('\r')) >= 0) { const c = txbuf.slice(0, i); txbuf = txbuf.slice(i + 1); log.push(c); sim.stdin.write(c + '\n'); } } };
 const device = { name: 'V011', addEventListener() {}, gatt: { connected: true, connect: async () => ({ getPrimaryServices: async () => [{ getCharacteristics: async () => [rx, tx] }] }), disconnect() {} } };
 const dom = new JSDOM(html, { runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://example.github.io/scanner/',
-  beforeParse(w) { if (NATIVE) { w.__scannerNative = true; w.webkit = { messageHandlers: { scannerApp: { postMessage: (m) => { if (m.op === 'connect') { setTimeout(() => w.__nativeBle.onStatus('Looking for adapters...'), 5); setTimeout(() => w.__nativeBle.onConnected('V011'), 30); } else if (m.op === 'write') { const c = m.data.replace(/\r$/, ''); log.push(c); sim.stdin.write(c + '\n'); } else if (m.op === 'share') { shared = m; } else if (m.op === 'theme') { theme = m.value; } else if (m.op === 'gauges') { gauges.push(m); } } } } }; } w.TextEncoder = require('util').TextEncoder; w.URL.createObjectURL = () => 'blob:x'; if (!NATIVE) Object.defineProperty(w.navigator, 'bluetooth', { value: { requestDevice: async () => device } }); w.performance.now = () => Date.now(); } });
+  beforeParse(w) { if (NATIVE) { w.__scannerNative = true; w.webkit = { messageHandlers: { scannerApp: { postMessage: (m) => { if (m.op === 'connect') { setTimeout(() => w.__nativeBle.onStatus('Looking for adapters...'), 5); setTimeout(() => w.__nativeBle.onConnected('V011'), 30); } else if (m.op === 'write') { const c = m.data.replace(/\r$/, ''); log.push(c); sim.stdin.write(c + '\n'); } else if (m.op === 'share') { shared = m; } else if (m.op === 'theme') { theme = m.value; } else if (m.op === 'gauges') { gauges.push(m); } else if (m.op === 'lease') { nat.lease.push(m.on); if (m.on) setTimeout(() => w.__nativeBle.onLease({ granted: true }), 1); } else if (m.op === 'readings') { nat.readings.push(m); } else if (m.op === 'config') { nat.config.push(m.cfg); } else if (m.op === 'trip') { nat.trip.push(m); } else if (m.op === 'disconnect') { nat.disconnect++; } } } } }; } w.TextEncoder = require('util').TextEncoder; w.URL.createObjectURL = () => 'blob:x'; if (!NATIVE) Object.defineProperty(w.navigator, 'bluetooth', { value: { requestDevice: async () => device } }); w.performance.now = () => Date.now(); } });
 const w = dom.window, d = w.document, errs = [];
 w.addEventListener('error', (e) => errs.push(e.message));
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -84,7 +84,7 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   await until(() => w.__scanner.AL.log[0].recId, 8000, 'alert recording');
   const ar = w.__scanner.getRECS().find((r) => r.id === w.__scanner.AL.log[0].recId);
   ok(ar && /^Alert: Engine speed/.test(ar.name) && ar.alertKey === 'rpm' && ar.keys.includes('rpm') && ar.secs >= 60, 'alert recording has the 2 minutes before ' + (ar && ar.secs));
-  if (NATIVE) { await sleep(1200); const lu = gauges.filter((g) => g.action === 'update').pop(); ok(lu && lu.alert === 'Engine speed above 500 rpm', 'alert on CarPlay: ' + (lu && lu.alert)); }
+  if (NATIVE) { await sleep(1200); const lu = nat.readings[nat.readings.length - 1]; ok(lu && lu.alert === 'Engine speed above 500 rpm', 'custom alert sent to the app for CarPlay: ' + (lu && lu.alert)); }
   click('#alertbar .abx'); await sleep(50); ok(!d.querySelector('#alertbar').classList.contains('on'), 'snooze hides the bar');
   // Toyota transmission temp is read through Extra Data when an alert uses it
   w.__scanner.AL.rules.push({ id: 'atf1', k: 'atf', op: 'above', v: 150, on: true, run: true, rec: false }); w.__scanner.AL.atfAt = 0;
@@ -156,25 +156,40 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   console.log(`  commands sent: ${log.length}; errors: ${errs.length ? errs : 'none'}`);
   ok(!errs.length, 'no js errors');
   if (NATIVE) {
-    const ups = gauges.filter((g) => g.action === 'update'), lastU = ups[ups.length - 1];
-    console.log('  gauges:', ups.length, 'updates; last:', lastU && JSON.stringify(lastU.items.map((i) => i.label + '=' + i.value + i.unit)), '| alert:', lastU && lastU.alert, '| cfg fuel:', lastU && lastU.cfg.fuel, lastU && lastU.cfg.vehicle);
-    ok(ups.length >= 2 && lastU.items.length === 4, 'gauges sent to app');
-    ok(lastU && lastU.items.some((i) => i.label === 'Coolant' && i.value !== '—'), 'coolant gauge has a value');
-    // phone locks: page must pause polling and hand off, then resume with trip totals
-    const w = dom.window;
+    const w = dom.window, lr = nat.readings[nat.readings.length - 1], lc = nat.config[nat.config.length - 1];
+    console.log('  app engine:', nat.readings.length, 'reading rounds; last keys', lr && Object.keys(lr.v).join(','), '| config keys', lc && lc.keys.join(','), '| sup', lc && lc.sup.length);
+    ok(nat.readings.length >= 5 && lr.v.speed && lr.v.maf && lr.v.speed.length === 2, 'readings with ages sent to the trip engine');
+    ok(lc && lc.keys.length === 4 && lc.enabled === true && lc.sup.includes(0x0D) && lc.vin, 'gauge config + supported PIDs + VIN sent');
+    ok(nat.gauges === undefined && !gauges.length, 'no old-style gauge updates');
+    ok(nat.lease.filter((x) => x).length >= 2, 'lease renewed while on screen');
+    // phone locks: page gives the line back and stops writing
     Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => true });
-    w.document.dispatchEvent(new w.Event('visibilitychange')); await new Promise((r) => setTimeout(r, 2800));
-    const ho = gauges.find((g) => g.action === 'handoff'); ok(!!ho && ho.cfg.keys.length === 4, 'handoff on lock');
-    const n0 = log.length; await new Promise((r) => setTimeout(r, 800)); ok(log.length === n0, 'page stops polling while locked (' + (log.length - n0) + ' cmds)');
-    const m0 = w.__scanner.F.trip.miles;
+    w.document.dispatchEvent(new w.Event('visibilitychange')); await sleep(300);
+    ok(nat.lease[nat.lease.length - 1] === false, 'lease released when hidden');
+    const n0 = log.length; await sleep(2500); ok(log.length - n0 <= 1, 'page stops writing while locked (' + (log.length - n0) + ' cmds)');
+    // the engine's trip shows on the page
+    w.__nativeBle.onTrip(JSON.stringify({ trip: { id: 't1', start: Date.now() - 600000, last: Date.now(), miles: 12.3, gal: 0.6, secs: 900, idle: 60, ppg: 3.25, gapMiles: 1.4, gapSecs: 240, gaps: 1 },
+      inst: 18.2, gph: 1.1, owner: 'app', link: 'up', logging: true, recent: [{ id: 't0', start: Date.now() - 86400000, last: Date.now() - 80000000, miles: 30, gal: 1.5, secs: 2400, idle: 100, ppg: 3.1, gapMiles: 0 }] }));
     Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => false });
     w.document.dispatchEvent(new w.Event('visibilitychange'));
-    w.__nativeBle.onResume(JSON.stringify({ miles: 2.5, gal: 0.12, secs: 300 })); await new Promise((r) => setTimeout(r, 900));
-    ok(Math.abs(w.__scanner.F.trip.miles - m0 - 2.5) < 0.2, 'background miles added to trip');
-    ok(log.length > n0, 'polling resumed');
-    disconnectBtn: { const b = w.document.querySelector('[data-act="disconnect"]'); }
-    w.__scanner.ACT.disconnect(); await new Promise((r) => setTimeout(r, 100));
-    ok(gauges[gauges.length - 1].action === 'end', 'card ended on disconnect');
+    await sleep(1500);
+    ok(Math.abs(w.__scanner.F.trip.miles - 12.3) < 1e-9 && w.__scanner.F.trip.native, 'trip comes from the app engine');
+    ok(log.length > n0 + 2, 'polling resumed after unlocking');
+    w.__scanner.push('mpg'); await sleep(400);
+    const mt = d.querySelector('#mpgbody').textContent;
+    ok(/1 break in the readings \(4 min, 1\.4 mi on the truck/.test(mt), 'trip screen shows the break, not a guess');
+    ok(/Export Trip Log/.test(mt), 'export button');
+    click('[data-act="exportTrip"]'); click('[data-act="newTrip"]'); await sleep(100);
+    ok(nat.trip.some((m) => m.action === 'export' && m.id === 't1') && nat.trip.some((m) => m.action === 'new'), 'export + new trip go to the app');
+    ok(nat.trip.some((m) => m.action === 'state'), 'page asks for the trip when it comes back');
+    w.__scanner.pop(); await sleep(300);
+    w.__scanner.ACT.settings(); await sleep(300);
+    ok(/Keep logging when the app isn’t open/.test(d.body.textContent), 'background logging setting');
+    click('[data-act="natLogging"]'); await sleep(100);
+    ok(nat.trip.some((m) => m.action === 'logging' && m.on === false), 'logging switch goes to the app');
+    w.__scanner.ACT.closeSheet && w.__scanner.ACT.closeSheet();
+    w.__scanner.ACT.disconnect(); await sleep(100);
+    ok(nat.disconnect === 1, 'disconnect tells the app');
   }
   if (NATIVE) ok(theme === 'dark', 'theme posted'); console.log(`${car} ${ver}${NATIVE ? ' native' : ''}: ${pass} passed, ${fail} failed`);
   sim.stdin.end(); process.exit(fail ? 1 : 0);

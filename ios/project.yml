@@ -14,12 +14,13 @@ targets:
     platform: iOS
     sources:
       - path: Sources
+      - path: Engine
       - path: Shared
       - path: Resources
     dependencies:
       - target: ScannerGauges
     info:
-      path: Sources/Info.plist
+      path: Generated/Info.plist
       properties:
         CFBundleDisplayName: Scanner
         CFBundleShortVersionString: $(MARKETING_VERSION)
@@ -30,7 +31,7 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64]
-        NSBluetoothAlwaysUsageDescription: Scanner uses Bluetooth to talk to your OBD-II adapter.
+        NSBluetoothAlwaysUsageDescription: Scanner uses Bluetooth to talk to your OBD-II adapter, also in the background to keep logging your trip.
         NSCameraUsageDescription: Take a photo of your vehicle for the home screen.
         NSPhotoLibraryUsageDescription: Choose a photo of your vehicle for the home screen.
         ITSAppUsesNonExemptEncryption: false
@@ -38,6 +39,46 @@ targets:
         UIBackgroundModes: [bluetooth-central]
     settings:
       base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.diyscanner.scanner
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) LIVE_ACTIVITY"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+    scheme: {}
+
+  # Same app without the widget extension: one App ID instead of two on a free Apple account, no Live Activity.
+  ScannerBasic:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Engine
+      - path: Shared
+      - path: Resources
+    info:
+      path: Generated/InfoBasic.plist
+      properties:
+        CFBundleDisplayName: Scanner
+        CFBundleExecutable: $(EXECUTABLE_NAME)
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UIRequiresFullScreen: true
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UILaunchStoryboardName: LaunchScreen
+        UIRequiredDeviceCapabilities: [arm64]
+        NSBluetoothAlwaysUsageDescription: Scanner uses Bluetooth to talk to your OBD-II adapter, also in the background to keep logging your trip.
+        NSCameraUsageDescription: Take a photo of your vehicle for the home screen.
+        NSPhotoLibraryUsageDescription: Choose a photo of your vehicle for the home screen.
+        ITSAppUsesNonExemptEncryption: false
+        UIBackgroundModes: [bluetooth-central]
+    settings:
+      base:
+        PRODUCT_NAME: ScannerBasic
         PRODUCT_BUNDLE_IDENTIFIER: com.diyscanner.scanner
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"

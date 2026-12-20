@@ -1,73 +1,82 @@
 import UIKit
-import WebKit
 import CoreBluetooth
 
-/// CoreBluetooth side of the scanner: finds the OBD adapter, opens its
-/// serial-over-BLE service and passes text both ways to the page
-/// (window.__nativeBle in core.js).
+/// The Bluetooth link to the OBD adapter. It only moves text; ObdLink decides who (page or app) is talking.
+///
+/// Background behaviour:
+/// - `bluetooth-central` background mode keeps the link and notifications alive while the app is off screen.
+/// - The adapter and its working channel are remembered. If the link drops (ignition off, out of range) the app
+///   asks iOS for a *pending* connection: it never times out, so the link comes back by itself when the adapter
+///   wakes up, even with the phone locked.
+/// - State restoration (`CBCentralManagerOptionRestoreIdentifierKey`) lets iOS relaunch the app in the background
+///   to finish that pending connection if it ended the app to save memory. (iOS does not relaunch an app you
+///   swiped away yourself.)
 final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate {
-    private weak var webView: WKWebView?
-    private weak var presenter: UIViewController?
+    static let shared = BLEBridge()
+
+    weak var presenter: UIViewController?
+    /// Events for the page: onStatus / onConnected / onError / onDisconnect / onLinkState.
+    var toPage: ((_ fn: String, _ arg: String) -> Void)?
+    var onData: ((String) -> Void)?
+    var onLinkUp: ((_ reconnected: Bool) -> Void)?
+    var onLinkDown: ((_ willRetry: Bool) -> Void)?
+
     private var central: CBCentralManager?
     private var found: [UUID: (peripheral: CBPeripheral, name: String, rssi: Int)] = [:]
-    private var peripheral: CBPeripheral?
+    private(set) var peripheral: CBPeripheral?
     private var rx: CBCharacteristic?
     private var tx: CBCharacteristic?
-    private var wantConnect = false
+    private var pickRequested = false        // the page asked to connect (shows the picker)
     private var scanning = false
     private var pendingServices = 0
-    private var connectName = ""
+    private var reconnecting = false
+    private(set) var name = ""
 
-    /// While true the app (not the page) is talking to the adapter: phone locked, gauges on CarPlay.
-    private(set) var nativeMode = false
-    let poller = GaugePoller()
+    private let defaults = UserDefaults.standard
+    private let restoreID = "scanner.central"
+    private var savedID: UUID? {
+        get { defaults.string(forKey: "scanner.peripheral").flatMap(UUID.init(uuidString:)) }
+        set { defaults.set(newValue?.uuidString, forKey: "scanner.peripheral") }
+    }
+    private var savedChannel: String? {
+        get { defaults.string(forKey: "scanner.channel") }
+        set { defaults.set(newValue, forKey: "scanner.channel") }
+    }
+    /// Off after you tap Disconnect, on again when you connect.
+    var autoReconnect: Bool {
+        get { defaults.object(forKey: "scanner.autoReconnect") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "scanner.autoReconnect") }
+    }
+
     var isConnected: Bool { tx != nil && peripheral?.state == .connected }
+    private var everUp: Bool { savedID != nil }   // an adapter has worked before, so it's worth waiting for
+    var isReconnecting: Bool { reconnecting }
 
-    // Serial services used by ELM327-style adapters (OBDLink CX and most clones use FFF0).
+    // Serial services used by ELM327-style adapters (most clones use FFF0).
     private let preferred: [CBUUID] = ["FFF0", "FFE0", "18F0", "E7810A71-73AE-499D-8C15-FAA9AEF0C3F2", "BEEF"].map { CBUUID(string: $0) }
 
-    init(webView: WKWebView, presenter: UIViewController) {
-        self.webView = webView
-        self.presenter = presenter
-        super.init()
-        poller.send = { [weak self] text in self?.rawWrite(text) }
+    /// Called at launch: if an adapter was used before, start the central right away so a pending reconnect
+    /// (or a state-restoration relaunch) can complete without the page.
+    func startAtLaunch() {
+        guard savedID != nil, autoReconnect, central == nil else { return }
+        makeCentral()
     }
 
-    // MARK: - Background gauges
-
-    func startNative(cfg: [String: Any]) {
-        guard isConnected else { return }
-        nativeMode = true
-        poller.start(cfg: cfg)
-    }
-
-    /// Hands the adapter back to the page; reports the miles/gallons driven meanwhile.
-    func stopNative(_ done: @escaping ([String: Double]) -> Void) {
-        guard nativeMode else { done(["miles": 0, "gal": 0, "secs": 0]); return }
-        poller.stop { [weak self] result in
-            self?.nativeMode = false
-            done(result)
-        }
+    private func makeCentral() {
+        central = CBCentralManager(delegate: self, queue: .main, options: [CBCentralManagerOptionRestoreIdentifierKey: restoreID])
     }
 
     // MARK: - Commands from the page
 
     func connect() {
-        wantConnect = true
-        guard let c = central else {
-            // Created on first use so the Bluetooth permission prompt appears when it's needed.
-            central = CBCentralManager(delegate: self, queue: .main)
-            return
-        }
+        autoReconnect = true
+        if isConnected { toPage?("onConnected", name); return }   // already linked (e.g. the page was reloaded)
+        pickRequested = true
+        guard let c = central else { makeCentral(); return }   // first use: the Bluetooth permission prompt appears now
         handleState(c.state)
     }
 
     func write(_ text: String) {
-        if nativeMode { return }   // the page is paused; ignore anything it sent late
-        rawWrite(text)
-    }
-
-    func rawWrite(_ text: String) {
         guard let p = peripheral, let t = tx else { return }
         let bytes = Array(text.utf8)
         let type: CBCharacteristicWriteType = t.properties.contains(.write) ? .withResponse : .withoutResponse
@@ -79,9 +88,11 @@ final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         }
     }
 
+    /// Tap Disconnect: drop the link and stop reconnecting until the next Connect.
     func disconnect() {
-        wantConnect = false
-        endNative()
+        autoReconnect = false
+        pickRequested = false
+        reconnecting = false
         if scanning { central?.stopScan(); scanning = false }
         if let p = peripheral { central?.cancelPeripheralConnection(p) }
         peripheral = nil; rx = nil; tx = nil
@@ -89,11 +100,33 @@ final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
 
     // MARK: - Central
 
+    func centralManager(_ central: CBCentralManager, willRestoreState dict: [String: Any]) {
+        // iOS relaunched the app in the background to finish a connection that was pending or open.
+        guard let p = (dict[CBCentralManagerRestoredStatePeripheralsKey] as? [CBPeripheral])?.first else { return }
+        peripheral = p
+        p.delegate = self
+        name = p.name ?? "OBD adapter"
+        reconnecting = p.state != .connected
+    }
+
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
-        if wantConnect { handleState(central.state) }
-        if central.state != .poweredOn, tx != nil {
-            peripheral = nil; rx = nil; tx = nil
-            js("onDisconnect", "")
+        if central.state != .poweredOn {
+            if tx != nil {
+                rx = nil; tx = nil
+                linkDown()
+            }
+            if pickRequested { handleState(central.state) }
+            return
+        }
+        if pickRequested { handleState(.poweredOn); return }
+        // Powered on with no page request: resume the remembered adapter.
+        if let p = peripheral {
+            if p.state == .connected { p.discoverServices(nil) } else if autoReconnect { reconnect(p) }
+        } else if autoReconnect, let id = savedID, let p = central.retrievePeripherals(withIdentifiers: [id]).first {
+            peripheral = p
+            p.delegate = self
+            name = p.name ?? "OBD adapter"
+            reconnect(p)
         }
     }
 
@@ -110,18 +143,18 @@ final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
     private func startScan() {
         guard let c = central, !scanning else { return }
         if let p = peripheral { c.cancelPeripheralConnection(p) }
-        peripheral = nil; rx = nil; tx = nil
+        peripheral = nil; rx = nil; tx = nil; reconnecting = false
         found.removeAll()
         scanning = true
-        js("onStatus", "Looking for adapters...")
+        toPage?("onStatus", "Looking for adapters...")
         c.scanForPeripherals(withServices: nil, options: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in self?.finishScan() }
     }
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                         advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        let name = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
-        guard let n = name, !n.isEmpty else { return }
+        let n = (advertisementData[CBAdvertisementDataLocalNameKey] as? String) ?? peripheral.name
+        guard let n = n, !n.isEmpty else { return }
         found[peripheral.identifier] = (peripheral: peripheral, name: n, rssi: RSSI.intValue)
     }
 
@@ -129,7 +162,7 @@ final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         guard scanning else { return }
         central?.stopScan()
         scanning = false
-        guard wantConnect else { return }
+        guard pickRequested else { return }
         let list = found.values.sorted { $0.rssi > $1.rssi }
         guard !list.isEmpty else {
             fail("No Bluetooth adapters found. Check the adapter is plugged in, the key is on, and other OBD apps are closed.")
@@ -144,8 +177,8 @@ final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
             })
         }
         sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
-            self?.wantConnect = false
-            self?.js("onError", "cancel")
+            self?.pickRequested = false
+            self?.toPage?("onError", "cancel")
         })
         if let v = presenter?.view {
             sheet.popoverPresentationController?.sourceView = v
@@ -154,40 +187,61 @@ final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         presenter?.present(sheet, animated: true)
     }
 
-    private func connectTo(_ p: CBPeripheral, name: String) {
+    private func connectTo(_ p: CBPeripheral, name n: String) {
         guard let c = central else { return }
+        if savedID != p.identifier { savedChannel = nil }
         peripheral = p
-        connectName = name
+        name = n
         p.delegate = self
-        js("onStatus", "Connecting to \(name)...")
+        toPage?("onStatus", "Connecting to \(n)...")
         c.connect(p, options: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
-            guard let self = self, self.wantConnect, self.tx == nil, self.peripheral === p else { return }
+            guard let self = self, self.pickRequested, self.tx == nil, self.peripheral === p else { return }
             self.central?.cancelPeripheralConnection(p)
-            self.fail("Couldn't connect to \(name). Unplug the adapter for a few seconds and try again.")
+            self.fail("Couldn't connect to \(n). Unplug the adapter for a few seconds and try again.")
         }
     }
 
+    /// A pending connection: iOS keeps trying (no time limit) and completes it when the adapter is back.
+    private func reconnect(_ p: CBPeripheral) {
+        guard let c = central, autoReconnect else { return }
+        reconnecting = true
+        p.delegate = self
+        c.connect(p, options: nil)
+        toPage?("onLinkState", "reconnecting")
+    }
+
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
-        js("onStatus", "Opening the adapter...")
+        if pickRequested { toPage?("onStatus", "Opening the adapter...") }
         peripheral.discoverServices(nil)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        fail("Couldn't connect: \(error?.localizedDescription ?? "unknown error")")
+        if pickRequested { fail("Couldn't connect: \(error?.localizedDescription ?? "unknown error")"); return }
+        if autoReconnect, peripheral === self.peripheral {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in self?.reconnect(peripheral) }
+        }
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        let wasReady = tx != nil
-        if self.peripheral === peripheral { self.peripheral = nil; rx = nil; tx = nil; endNative() }
-        if wasReady { js("onDisconnect", "") }
+        guard peripheral === self.peripheral else { return }
+        let wasUp = tx != nil
+        rx = nil; tx = nil
+        if wasUp { linkDown() }
+        if autoReconnect && everUp { reconnect(peripheral) } else if !autoReconnect { self.peripheral = nil }
+    }
+
+    private func linkDown() {
+        let retry = autoReconnect && everUp
+        onLinkDown?(retry)
+        toPage?(retry ? "onLinkState" : "onDisconnect", retry ? "reconnecting" : "")
     }
 
     // MARK: - Peripheral
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         guard let services = peripheral.services, !services.isEmpty else {
-            fail("This adapter didn't list any services.")
+            if pickRequested { fail("This adapter didn't list any services.") }
             return
         }
         pendingServices = services.count
@@ -200,66 +254,61 @@ final class BLEBridge: NSObject, CBCentralManagerDelegate, CBPeripheralDelegate 
         chooseSerial(peripheral)
     }
 
+    private func key(_ s: CBService, _ r: CBCharacteristic, _ t: CBCharacteristic) -> String {
+        "\(s.uuid.uuidString)|\(r.uuid.uuidString)|\(t.uuid.uuidString)"
+    }
+
     private func chooseSerial(_ p: CBPeripheral) {
+        var pairs: [(CBService, CBCharacteristic, CBCharacteristic)] = []
         let services = (p.services ?? []).sorted { a, b in
             (preferred.contains(a.uuid) ? 0 : 1) < (preferred.contains(b.uuid) ? 0 : 1)
         }
-        var pick: (CBCharacteristic, CBCharacteristic)?
         for s in services {
             let chars = s.characteristics ?? []
-            let r = chars.first { $0.properties.contains(.notify) || $0.properties.contains(.indicate) }
-            let t = chars.first { $0.properties.contains(.write) || $0.properties.contains(.writeWithoutResponse) }
-            if let r = r, let t = t { pick = (r, t); break }
+            for r in chars where r.properties.contains(.notify) || r.properties.contains(.indicate) {
+                for t in chars where t.properties.contains(.write) || t.properties.contains(.writeWithoutResponse) {
+                    pairs.append((s, r, t))
+                }
+            }
         }
-        guard let chosen = pick else {
-            fail("This adapter has no serial service I recognise.")
+        // the channel that worked last time first
+        if let saved = savedChannel, let i = pairs.firstIndex(where: { key($0.0, $0.1, $0.2) == saved }) {
+            pairs.insert(pairs.remove(at: i), at: 0)
+        }
+        guard let chosen = pairs.first else {
+            if pickRequested { fail("This adapter has no serial service I recognise.") }
             return
         }
-        rx = chosen.0
-        tx = chosen.1
-        p.setNotifyValue(true, for: chosen.0)
+        rx = chosen.1
+        tx = chosen.2
+        savedChannel = key(chosen.0, chosen.1, chosen.2)
+        p.setNotifyValue(true, for: chosen.1)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
-        guard characteristic == rx, wantConnect else { return }
+        guard characteristic == rx else { return }
         if let e = error {
-            fail("Couldn't open the adapter: \(e.localizedDescription)")
+            if pickRequested { fail("Couldn't open the adapter: \(e.localizedDescription)") }
             return
         }
-        wantConnect = false
-        js("onConnected", connectName)
+        let reconnected = !pickRequested
+        pickRequested = false
+        reconnecting = false
+        savedID = peripheral.identifier
+        if name.isEmpty { name = peripheral.name ?? "OBD adapter" }
+        onLinkUp?(reconnected)
+        toPage?(reconnected ? "onLinkState" : "onConnected", reconnected ? "up" : name)
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {
         guard characteristic == rx, let data = characteristic.value, !data.isEmpty else { return }
         let text = String(data: data, encoding: .isoLatin1) ?? String(decoding: data, as: UTF8.self)
-        if nativeMode { poller.feed(text) } else { js("onData", text) }
-    }
-
-    // MARK: - Helpers
-
-    private func endNative() {
-        if nativeMode { poller.cancel(); nativeMode = false }
-        LiveGauges.shared.end()
-    }
-
-    /// Calls window.__nativeBle.onResume(<json>) so the page adds the background trip to its own totals.
-    func resumePage(_ result: [String: Double]) {
-        guard let data = try? JSONSerialization.data(withJSONObject: result), let json = String(data: data, encoding: .utf8) else { return }
-        js("onResume", json)
+        onData?(text)
     }
 
     private func fail(_ message: String) {
-        wantConnect = false
+        pickRequested = false
         if scanning { central?.stopScan(); scanning = false }
-        js("onError", message)
-    }
-
-    /// Calls window.__nativeBle.<fn>("<arg>") with the argument safely JSON-encoded.
-    private func js(_ fn: String, _ arg: String) {
-        guard let data = try? JSONSerialization.data(withJSONObject: [arg]),
-              let wrapped = String(data: data, encoding: .utf8) else { return }
-        let literal = String(wrapped.dropFirst().dropLast())   // ["text"] -> "text"
-        webView?.evaluateJavaScript("if (window.__nativeBle) window.__nativeBle.\(fn)(\(literal));", completionHandler: nil)
+        toPage?("onError", message)
     }
 }

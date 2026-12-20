@@ -29,6 +29,7 @@ struct GaugeLiveActivity: Widget {
                             GaugeCell(item: items[safe: 3], size: 22)
                         }
                         if !context.state.alert.isEmpty { AlertLine(text: context.state.alert) }
+                        else if !context.state.status.isEmpty { StatusLine(text: context.state.status) }
                     }
                 }
             } compactLeading: {
@@ -54,6 +55,8 @@ struct GaugeCard: View {
             VStack(alignment: .leading, spacing: 4) {
                 if !context.state.alert.isEmpty {
                     AlertLine(text: context.state.alert)
+                } else if !context.state.status.isEmpty {
+                    StatusLine(text: context.state.status)
                 } else {
                     HStack(spacing: 8) {
                         GaugeCell(item: items[safe: 0], size: 20)
@@ -76,6 +79,7 @@ struct GaugeCard: View {
                     Text(context.attributes.vehicle).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
                     if !context.state.alert.isEmpty { AlertLine(text: context.state.alert) }
+                    else if !context.state.status.isEmpty { StatusLine(text: context.state.status) }
                 }
                 HStack(alignment: .top) {
                     ForEach(0..<4, id: \.self) { i in
@@ -130,6 +134,16 @@ struct AlertLine: View {
         Label(text, systemImage: "exclamationmark.triangle.fill")
             .font(.caption.weight(.bold))
             .foregroundStyle(.red)
+            .lineLimit(1)
+    }
+}
+
+struct StatusLine: View {
+    let text: String
+    var body: some View {
+        Label(text, systemImage: "antenna.radiowaves.left.and.right.slash")
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.secondary)
             .lineLimit(1)
     }
 }

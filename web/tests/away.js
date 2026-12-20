@@ -82,7 +82,7 @@ async function waitFor(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 <
 
     // Bluetooth drops while the page is hidden: wait, then reconnect without the device list when it's back
     dom.setHidden(true); await sleep(200);
-    ok(released >= 1 && !sc.KA.lock, 'wake lock released while hidden');
+    ok(released >= 1 && !sc.KA.lock, 'wake lock released while hidden: released=' + released + ' lock=' + !!sc.KA.lock + ' hidden=' + d.hidden + ' mode=' + sc.S.mode);
     const c0 = dev.connects;
     dev.drop(); await sleep(300);
     ok(sc.S.mode === 'connecting' && /Reconnecting/.test(sc.S.status), 'reconnecting, not "disconnected": ' + sc.S.status);

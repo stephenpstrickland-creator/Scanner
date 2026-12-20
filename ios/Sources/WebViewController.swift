@@ -5,7 +5,8 @@ import WebKit
 /// routes messages from it to the Bluetooth bridge.
 final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate {
     private var webView: WKWebView!
-    private var ble: BLEBridge!
+    private let engine = TripEngine.shared
+    private var ble: BLEBridge { engine.ble }
     private var darkTheme = true
 
     override var preferredStatusBarStyle: UIStatusBarStyle { darkTheme ? .lightContent : .darkContent }
@@ -29,7 +30,12 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         if #available(iOS 16.4, *) { webView.isInspectable = true }
         view = webView
 
-        ble = BLEBridge(webView: webView, presenter: self)
+        ble.presenter = self
+        ble.toPage = { [weak self] fn, arg in self?.js(fn, arg) }
+        engine.link.toPage = { [weak self] text in self?.js("onData", text) }
+        engine.toPage = { [weak self] fn, json in
+            self?.webView.evaluateJavaScript("if (window.__nativeBle && window.__nativeBle.\(fn)) window.__nativeBle.\(fn)(\(json));", completionHandler: nil)
+        }
         // Unique bridge name + flag, so the page never mistakes another browser's handlers (e.g. Bluefy) for this app.
         contentController.add(WeakScriptHandler(self), name: "scannerApp")
         contentController.addUserScript(WKUserScript(source: "window.__scannerNative = true;", injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -37,7 +43,6 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        LiveGauges.shared.endLeftovers()
         NotificationCenter.default.addObserver(self, selector: #selector(appDidEnterBackground), name: UIApplication.didEnterBackgroundNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(appWillEnterForeground), name: UIApplication.willEnterForegroundNotification, object: nil)
         if let url = Bundle.main.url(forResource: "index", withExtension: "html") {
@@ -54,9 +59,24 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         case "connect":
             ble.connect()
         case "write":
-            if let s = body["data"] as? String { ble.write(s) }
+            if let s = body["data"] as? String { engine.link.pageWrite(s) }
         case "disconnect":
-            ble.disconnect()
+            engine.userDisconnect()
+        case "lease":
+            engine.pageLease(body["on"] as? Bool ?? true)
+        case "readings":
+            if let v = body["v"] as? [String: Any] { engine.ingest(v, alert: body["alert"] as? String) }
+        case "config":
+            if let c = body["cfg"] as? [String: Any] { engine.setConfig(c) }
+        case "trip":
+            switch body["action"] as? String ?? "" {
+            case "new": engine.newTrip()
+            case "logging": engine.loggingOn = body["on"] as? Bool ?? true
+            case "export":
+                let id = body["id"] as? String
+                if let csv = engine.csv(for: id) { share(name: "trip-\(id ?? "current").csv", text: csv) }
+            default: engine.push(force: true)
+            }
         case "fetch":
             // JSON lookups for the page (NHTSA VIN decoder, NHTSA photos, Wikimedia Commons) without browser CORS limits.
             guard let id = body["id"] as? String, let str = body["url"] as? String, let url = URL(string: str),
@@ -66,8 +86,6 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
                 let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 DispatchQueue.main.async { self?.callJS("__nativeFetch", [id, text]) }
             }.resume()
-        case "gauges":
-            handleGauges(body)
         case "share":
             share(name: body["name"] as? String ?? "scan.csv", text: body["data"] as? String ?? "")
         case "theme":
@@ -82,59 +100,21 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
         }
     }
 
-    // MARK: - CarPlay / Lock Screen gauges
+    // MARK: - App lifecycle
 
-    private var gaugeCfg: [String: Any] = [:]
-    private var gaugesOn = false
-    private var pageHandedOff = false
+    @objc private func appDidEnterBackground() { engine.appEnteredBackground() }
+    @objc private func appWillEnterForeground() { engine.push(force: true) }
 
-    private func handleGauges(_ body: [String: Any]) {
-        if var cfg = body["cfg"] as? [String: Any] {
-            if let v = body["vehicle"] as? String { cfg["vehicle"] = v } else if let v = gaugeCfg["vehicle"] { cfg["vehicle"] = v }
-            gaugeCfg = cfg
-        }
-        switch body["action"] as? String ?? "" {
-        case "update":
-            gaugesOn = true
-            guard !ble.nativeMode, let raw = body["items"] as? [[String: Any]] else { return }
-            let items = raw.map { d in
-                GaugeAttributes.Item(label: d["label"] as? String ?? "", value: d["value"] as? String ?? "—",
-                                     unit: d["unit"] as? String ?? "", level: (d["level"] as? NSNumber)?.intValue ?? 0)
-            }
-            LiveGauges.shared.update(vehicle: gaugeCfg["vehicle"] as? String ?? "Your vehicle",
-                                     state: GaugeAttributes.ContentState(items: items, alert: body["alert"] as? String ?? ""))
-        case "handoff":
-            pageHandedOff = true
-            gaugesOn = (body["enabled"] as? Bool) ?? gaugesOn
-            if UIApplication.shared.applicationState != .active { goNative() }
-        case "end":
-            gaugesOn = false
-            LiveGauges.shared.end()
-        default:
-            break
-        }
+    /// Calls window.__nativeBle.<fn>("<arg>") with the argument safely JSON-encoded.
+    private func js(_ fn: String, _ arg: String) {
+        guard let data = try? JSONSerialization.data(withJSONObject: [arg]),
+              let wrapped = String(data: data, encoding: .utf8) else { return }
+        let literal = String(wrapped.dropFirst().dropLast())   // ["text"] -> "text"
+        webView.evaluateJavaScript("if (window.__nativeBle && window.__nativeBle.\(fn)) window.__nativeBle.\(fn)(\(literal));", completionHandler: nil)
     }
 
-    @objc private func appDidEnterBackground() {
-        // The page normally hands off right away; if it was suspended first, take over anyway.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self] in
-            guard let self = self, UIApplication.shared.applicationState != .active else { return }
-            self.goNative()
-        }
-    }
-
-    private func goNative() {
-        guard gaugesOn, !ble.nativeMode, ble.isConnected, !gaugeCfg.isEmpty else { return }
-        ble.startNative(cfg: gaugeCfg)
-    }
-
-    @objc private func appWillEnterForeground() {
-        let handedOff = pageHandedOff
-        pageHandedOff = false
-        ble.stopNative { [weak self] result in
-            if handedOff || result["miles"] ?? 0 > 0 { self?.ble.resumePage(result) }
-        }
-    }
+    // If the web content process is ended by iOS (memory), reload the page; the trip lives in TripEngine.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
 
     /// Calls window.<fn>(...args) with the arguments safely JSON-encoded.
     private func callJS(_ fn: String, _ args: [String]) {
