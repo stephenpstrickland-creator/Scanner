@@ -1,0 +1,33 @@
+name: Publish an earlier build
+# When GitHub's Mac machines are busy, publish apps that already built and passed checks (from a build/* run)
+# as the "latest" release, using a quick Linux machine. Run it from the Actions tab with that run's ID.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID of a successful "Build iPhone app" run
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: iphone-apps
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          path: apps
+      - name: Check the apps
+        run: |
+          ls -la apps
+          for f in Scanner ScannerBasic; do unzip -l "apps/$f.ipa" | grep -q "Payload/.*\.app/index.html" || { echo "$f.ipa has no index.html"; exit 1; }; done
+      - name: Publish as the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create latest apps/Scanner.ipa apps/ScannerBasic.ipa -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Latest iPhone build" \
+            --notes "Scanner.ipa: full app with background trip logging and the Lock Screen / CarPlay Live Activity (uses 2 App IDs on a free Apple account). ScannerBasic.ipa: same app with background trip logging but no Live Activity (1 App ID). Install either with SideStore."
