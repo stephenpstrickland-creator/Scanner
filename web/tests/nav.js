@@ -27,7 +27,7 @@ function open(pre) {
   ok(X().S.tab === 'home' && $('#tabbar [data-tab="home"]').classList.contains('on'), 'starts on Home tab');
   ok(d.querySelectorAll('#tabbar [data-tab]').length === 5, 'five tabs');
   const tbs = t.w.getComputedStyle($('#tabbar'));
-  ok(tbs.left === '0px' && tbs.right === '0px' && tbs.bottom === '0px' && tbs.borderRadius === '0px', 'standard full-width tab bar, like the design');
+  ok(tbs.left === '0px' && tbs.right === '0px' && tbs.bottom === '0px' && /^0(px)?$/.test(tbs.borderRadius), 'standard full-width tab bar, like the design');
   ok(active().join() === 'v-home', 'only home view active');
   // the Garage comes first; with no car yet it offers to connect, add one by hand, or try the demo
   ok(X().G.shown && $('#garage').classList.contains('on') && d.body.classList.contains('garageon'), 'Garage is the first screen');
