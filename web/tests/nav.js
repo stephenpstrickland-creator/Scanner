@@ -25,8 +25,39 @@ function open(pre) {
 
   // first launch: Home tab
   ok(X().S.tab === 'home' && $('#tabbar [data-tab="home"]').classList.contains('on'), 'starts on Home tab');
-  ok(d.querySelectorAll('#tabbar [data-tab]').length === 4, 'four tabs');
+  ok(d.querySelectorAll('#tabbar [data-tab]').length === 5, 'five tabs');
   ok(active().join() === 'v-home', 'only home view active');
+  // the Garage comes first; with no car yet it offers to connect, add one by hand, or try the demo
+  ok(X().G.shown && $('#garage').classList.contains('on') && d.body.classList.contains('garageon'), 'Garage is the first screen');
+  ok(/No vehicles yet/.test($('#garagebody').textContent), 'empty Garage');
+  // add a car by hand (VIN unknown): it shows in the Garage and opens its Home
+  click('#garagebody [data-act="addCar"]'); await sleep(50);
+  $('#ac-year').value = '2003'; $('#ac-make').value = 'Mitsubishi'; $('#ac-model').value = 'Montero'; $('#ac-odo').value = '188050';
+  click('[data-act="saveCar"]'); await sleep(100);
+  ok(/Montero/.test($('#garagebody').textContent) && /188,050/.test($('#garagebody').textContent), 'hand-added car in the Garage');
+  click('#garagebody [data-act="openCar"]'); await sleep(100);
+  ok(!X().G.shown && $('#carcard b').textContent === 'Montero' && /Not connected/.test($('#carcard').textContent), 'opening a car shows its Home');
+  ok(/Odometer188,050 mi/.test($('#carcard').textContent), 'odometer on Home');
+  // service: set the last oil change, log a visit with two jobs
+  click('#tabbar [data-tab="service"]'); await sleep(50);
+  ok(active().join() === 'v-service' && /Oil and filter/.test($('#servicebody').textContent), 'Service tab');
+  click('#servicebody [data-act="openSvc"][data-id="oil"]'); await sleep(50);
+  const ago = new Date(Date.now() - 200 * 864e5).toISOString().slice(0, 10);
+  $('#si-at').value = ago; $('#si-at').dispatchEvent(new t.w.Event('change')); $('#si-odo').value = '183500'; $('#si-odo').dispatchEvent(new t.w.Event('change'));
+  click('#sheet [data-act="closeSheet"]'); await sleep(50);
+  const oil = X().svcStatus().find((x) => x.id === 'oil');
+  ok(oil.state === 'over' && /days over|mi over/.test(oil.label), 'oil overdue (200 days > 6 months): ' + oil.label);
+  ok($('#servicebody .bign .orange') && /Oil and filter/.test($('#carcard').textContent), 'overdue shows on Service and on Home');
+  click('#servicebody [data-act="logService"]'); await sleep(50);
+  click('#ls-jobs [data-id="oil"]'); click('#ls-jobs [data-id="rotate"]'); $('#ls-cost').value = '68'; $('#ls-odo').value = '188100';
+  click('[data-act="saveLog"]'); await sleep(50);
+  const st = X().svcStatus(), o2 = st.find((x) => x.id === 'oil'), r2 = st.find((x) => x.id === 'rotate');
+  ok(o2.state === 'ok' && r2.state === 'ok' && o2.left === 5000, 'one visit logs two jobs: oil ' + o2.label + ', rotation ' + r2.label);
+  ok(/oil and filter, tire rotation/.test($('#servicebody').textContent) && /\$68\.00/.test($('#servicebody').textContent) && X().odoNow() === 188100, 'history + odometer');
+  click('#tabbar [data-tab="home"]'); await sleep(50);
+  click('#v-home [data-act="garage"]'); await sleep(50);
+  ok(X().G.shown, 'Garage button on Home goes back');
+  click('#garagebody [data-act="openCar"]'); await sleep(50);
 
   // Diagnose tab works offline: code lookup
   click('#tabbar [data-tab="diag"]'); await sleep(50);
@@ -48,21 +79,22 @@ function open(pre) {
   ok(!$('#sheet').classList.contains('on') && !d.body.classList.contains('sheeton'), 'dragging the sheet down closes it');
   await sleep(400);
 
-  // Live tab offline shows the connect card; Log tab has its rows
+  // Live tab offline shows the connect card; Trips tab has its rows
   click('#tabbar [data-tab="live"]'); await sleep(50);
   ok(active().join() === 'v-livetab' && /Connect Adapter/.test($('#livetabbody').textContent), 'Live tab offline asks to connect');
-  click('#tabbar [data-tab="log"]'); await sleep(50);
-  ok(/Trips & MPG/.test($('#logbody').textContent) && /Past Drives/.test($('#logbody').textContent), 'Log tab rows');
+  click('#tabbar [data-tab="trips"]'); await sleep(50);
+  ok(/Trips and MPG/.test($('#logbody').textContent) && /Past drives/.test($('#logbody').textContent) && /Snap pump photo/.test($('#logbody').textContent), 'Trips tab rows');
   click('#logbody [data-mode="fills"]'); await sleep(50);
-  ok(X().S.stacks.log.join() === 'log,mpg' && X().S.mpgMode === 'fills', 'Fill-Ups opens fuel on the Fill-Ups tab');
-  ok($('#v-mpg .back span').textContent === 'Log', 'back button says Log');
-  click('#tabbar [data-tab="log"]'); await sleep(50);
-  ok(X().S.stacks.log.join() === 'log', 'tapping the open tab pops to its root');
+  ok(X().S.stacks.trips.join() === 'log,mpg' && X().S.mpgMode === 'fills', 'Tank mpg opens fuel on the Fill-Ups tab');
+  ok($('#v-mpg .back span').textContent === 'Trips', 'back button says Trips');
+  click('#tabbar [data-tab="trips"]'); await sleep(50);
+  ok(X().S.stacks.trips.join() === 'log', 'tapping the open tab pops to its root');
 
   // connect the demo
   click('#tabbar [data-tab="home"]'); await sleep(50);
   X().ACT.demo(); await sleep(2500);
   ok(X().S.mode === 'demo', 'demo connected');
+  ok(X().getVEH().id === 'demo' && !/Montero/.test($('#carcard b').textContent), 'demo uses its own car, not yours');
   const t0 = Date.now(); while (Date.now() - t0 < 8000 && !X().S.codes) await sleep(100);
   const n = X().S.codes ? X().S.codes.stored.length + X().S.codes.pending.length : 0;
   ok(n > 0 && $('#tb-badge').textContent === String(n) && $('#tb-badge').style.display === 'flex', 'Diagnose badge shows ' + n + ' codes');
@@ -97,16 +129,18 @@ function open(pre) {
   click('#tabbar [data-tab="live"]'); await sleep(1500);
   ok(/\d/.test($('#lt-rpm .nvv').textContent) && /\d/.test($('#lt-volt .nvv').textContent), 'Live tab gauges update');
   ok(/B1 [+-]/.test($('#lt-trim').textContent), 'Live tab fuel trim row');
-  click('#v-livetab .linkrow'); await sleep(100);
+  click('#v-livetab [data-go="live"]:not(.ntile)'); await sleep(100);
   ok(X().S.stacks.live.join() === 'livetab,live', 'All gauges opens Live Data');
 
   // remembered for next launch
   click('.seg[data-seg="live"] [data-val="list"]'); await sleep(50);
   ok(t.w.localStorage.getItem('scanner.tab') === 'live' && t.w.localStorage.getItem('scanner.seg.live') === 'list', 'tab and segment saved');
+  X().ACT.disconnect(); await sleep(100);
+  ok(X().getVEH() && $('#carcard b').textContent === 'Montero', 'leaving the demo goes back to your car');
   ok(t.errs.length === 0, 'no page errors: ' + t.errs.join('; '));
 
   const t2 = open({ tab: 'log', 'seg.live': 'graph', 'seg.mpg': 'spend' });
-  ok(t2.X().S.tab === 'log' && t2.d.querySelector('#v-log').classList.contains('active') && t2.d.querySelector('#tabbar [data-tab="log"]').classList.contains('on'), 'relaunch opens the last tab');
+  ok(t2.X().S.tab === 'trips' && t2.d.querySelector('#v-log').classList.contains('active') && t2.d.querySelector('#tabbar [data-tab="trips"]').classList.contains('on'), 'relaunch opens the last tab (old Log = Trips)');
   ok(t2.X().S.liveMode === 'graph' && t2.d.querySelector('#p-graph').classList.contains('on') && t2.X().S.mpgMode === 'spend', 'relaunch restores segment choices');
   ok(t2.errs.length === 0, 'no page errors on relaunch');
 

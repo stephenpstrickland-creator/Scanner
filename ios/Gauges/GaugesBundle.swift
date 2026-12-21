@@ -10,6 +10,8 @@ struct GaugesBundle: WidgetBundle {
 }
 
 /// Live gauges: Lock Screen / StandBy (medium), CarPlay Dashboard and Apple Watch Smart Stack (small), Dynamic Island.
+/// Calm style: a big number, a small unit and a plain label under it. Color only when something is wrong.
+/// Shows the 1 to 4 items picked in Settings > CarPlay & Lock Screen, in the order they were picked.
 struct GaugeLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: GaugeAttributes.self) { context in
@@ -19,25 +21,26 @@ struct GaugeLiveActivity: Widget {
         } dynamicIsland: { context in
             let items = context.state.items
             return DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { GaugeCell(item: items[safe: 0], size: 26) }
-                DynamicIslandExpandedRegion(.trailing) { GaugeCell(item: items[safe: 1], size: 26) }
+                DynamicIslandExpandedRegion(.leading) { GaugeCell(item: items[safe: 0], size: 30) }
+                DynamicIslandExpandedRegion(.trailing) { GaugeCell(item: items[safe: 1], size: 30, trailing: true) }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 6) {
-                        HStack {
-                            GaugeCell(item: items[safe: 2], size: 22)
-                            Spacer()
-                            GaugeCell(item: items[safe: 3], size: 22)
+                    VStack(spacing: 8) {
+                        if items.count > 2 {
+                            HStack(alignment: .top) {
+                                GaugeCell(item: items[safe: 2], size: 24)
+                                Spacer()
+                                if items.count > 3 { GaugeCell(item: items[safe: 3], size: 24, trailing: true) }
+                            }
                         }
-                        if !context.state.alert.isEmpty { AlertLine(text: context.state.alert) }
-                        else if !context.state.status.isEmpty { StatusLine(text: context.state.status) }
+                        Banner(state: context.state)
                     }
                 }
             } compactLeading: {
                 CompactValue(item: items[safe: 0])
             } compactTrailing: {
-                CompactValue(item: items[safe: 1])
+                CompactValue(item: items[safe: 1] ?? items[safe: 0])
             } minimal: {
-                CompactValue(item: items[safe: 0])
+                CompactValue(item: items.first { $0.level > 0 } ?? items[safe: 0])
             }
         }
         .supplementalActivityFamilies([.small, .medium])
@@ -51,40 +54,31 @@ struct GaugeCard: View {
     var body: some View {
         let items = context.state.items
         if family == .small {
-            // CarPlay Dashboard / Watch: a 2 x 2 grid of big numbers, nothing else
-            VStack(alignment: .leading, spacing: 4) {
-                if !context.state.alert.isEmpty {
-                    AlertLine(text: context.state.alert)
-                } else if !context.state.status.isEmpty {
-                    StatusLine(text: context.state.status)
-                } else {
-                    HStack(spacing: 8) {
-                        GaugeCell(item: items[safe: 0], size: 20)
+            // CarPlay Dashboard / Watch: big numbers in a 2 x 2 grid (or a row for 1-2 items), a warning line on top when needed
+            VStack(alignment: .leading, spacing: 6) {
+                Banner(state: context.state)
+                let rows = stride(from: 0, to: max(items.count, 1), by: 2).map { $0 }
+                ForEach(rows, id: \.self) { r in
+                    HStack(alignment: .top, spacing: 8) {
+                        GaugeCell(item: items[safe: r], size: items.count > 2 ? 22 : 28)
                         Spacer(minLength: 0)
-                        GaugeCell(item: items[safe: 1], size: 20)
+                        if r + 1 < items.count { GaugeCell(item: items[safe: r + 1], size: items.count > 2 ? 22 : 28, trailing: true) }
                     }
                 }
-                HStack(spacing: 8) {
-                    GaugeCell(item: items[safe: 2], size: 20)
-                    Spacer(minLength: 0)
-                    GaugeCell(item: items[safe: 3], size: 20)
-                }
             }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         } else {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    Image(systemName: "car.side.fill").foregroundStyle(.secondary)
-                    Text(context.attributes.vehicle).font(.footnote.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 6) {
+                    Text(context.attributes.vehicle).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                     Spacer()
-                    if !context.state.alert.isEmpty { AlertLine(text: context.state.alert) }
-                    else if !context.state.status.isEmpty { StatusLine(text: context.state.status) }
+                    Banner(state: context.state)
                 }
                 HStack(alignment: .top) {
-                    ForEach(0..<4, id: \.self) { i in
-                        GaugeCell(item: items[safe: i], size: 28)
-                        if i < 3 { Spacer(minLength: 4) }
+                    ForEach(Array(items.enumerated()), id: \.offset) { i, it in
+                        GaugeCell(item: it, size: items.count > 3 ? 28 : 32)
+                        if i < items.count - 1 { Spacer(minLength: 6) }
                     }
                 }
             }
@@ -93,27 +87,29 @@ struct GaugeCard: View {
     }
 }
 
+/// Number on top, unit beside it, plain label underneath.
 struct GaugeCell: View {
     let item: GaugeAttributes.Item?
     let size: CGFloat
+    var trailing = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text((item?.label ?? "").uppercased())
-                .font(.system(size: max(9, size * 0.38), weight: .semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
+        VStack(alignment: trailing ? .trailing : .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(item?.value ?? "—")
-                    .font(.system(size: size, weight: .bold, design: .rounded))
+                    .font(.system(size: size, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(levelColor(item?.level ?? 0))
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 if let u = item?.unit, !u.isEmpty {
-                    Text(u).font(.system(size: max(9, size * 0.42), weight: .semibold)).foregroundStyle(.secondary).lineLimit(1)
+                    Text(u).font(.system(size: max(11, size * 0.42), weight: .medium)).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
+            Text(item?.label ?? "")
+                .font(.system(size: max(11, size * 0.42)))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 }
@@ -122,29 +118,27 @@ struct CompactValue: View {
     let item: GaugeAttributes.Item?
     var body: some View {
         Text(item?.value ?? "—")
-            .font(.system(size: 15, weight: .bold, design: .rounded))
+            .font(.system(size: 15, weight: .semibold))
             .monospacedDigit()
             .foregroundStyle(levelColor(item?.level ?? 0))
     }
 }
 
-struct AlertLine: View {
-    let text: String
+/// The one line that appears only when something needs attention (or the link is down).
+struct Banner: View {
+    let state: GaugeAttributes.ContentState
     var body: some View {
-        Label(text, systemImage: "exclamationmark.triangle.fill")
-            .font(.caption.weight(.bold))
-            .foregroundStyle(.red)
-            .lineLimit(1)
-    }
-}
-
-struct StatusLine: View {
-    let text: String
-    var body: some View {
-        Label(text, systemImage: "antenna.radiowaves.left.and.right.slash")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
-            .lineLimit(1)
+        if !state.alert.isEmpty {
+            Label(state.alert, systemImage: "exclamationmark.triangle.fill")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.red)
+                .lineLimit(1)
+        } else if !state.status.isEmpty {
+            Text(state.status)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
     }
 }
 

@@ -27,12 +27,18 @@ web/            the app (single-page, vanilla JS, no framework, no bundler)
   db.js         VEHICLE_DB (per-make modules, warnings, enhanced PIDs, DTC text) + DTC_GENERIC
   app.js        UI, screens, polling, vehicle card, fuel/MPG, CarPlay gauges feed, Drive Health glue, custom alerts,
                 charts (up to 3 readings, own scales, drag cursor) and recordings (search for the "// -----" markers).
-                Navigation: a floating tab bar (Home · Live · Diagnose · Log). Each tab has its own stack in
+                Navigation: the Garage (#garage, first screen, one card per car) sits above a floating tab bar
+                (Home · Live · Diagnose · Service · Trips; the Trips tab's root view is still `v-log`). Each tab has its own stack in
                 `S.stacks[tab]`; `S.stack` is a getter for the current tab, so `push`/`pop`/`top()` work as before.
                 `showStack()` redraws a tab without animation. Swipe from the left edge pops; sheets drag down to close.
                 The last tab and segment choices are saved (`scanner.tab`, `scanner.seg.*`).
                 `pushH` keeps HT = [time, value] for the last 10 min: graphs and alert recordings read it.
                 Recordings and alert rules live in localStorage (`scanner.recs`, `scanner.alerts.*`), metric values.
+                Cars: `scanner.garage` (ids), `veh.<id>` (id = VIN for cars the adapter found, `car-...` for hand-added),
+                fuel/health/service keyed by the same id (`svc.<id>`). Odometer = last number entered + miles counted on drives
+                (`v.odo`, `odoTick`); the 2007 Tacoma doesn't report its odometer. Service intervals are editable general defaults.
+                Pump/receipt photos: `takePhoto` -> native op `ocr` (PhotoReader.swift, Vision, on device) -> `parsePump`.
+                Look: calm palette, big numbers, plain lists; color only for problems; no sentences on Home.
   build.py      concatenates everything into ../index.html
   sim_car.py    ELM327 + car simulator (stdin/stdout) used by the tests
   test_core.js  core.js against the simulator
@@ -44,6 +50,7 @@ ios/            native wrapper, built by XcodeGen on GitHub Actions (no local Ma
   Engine/       pure Swift, no UIKit/CoreBluetooth: ElmText (reply parsing), TripMeter (trip math, gaps,
                 PID 0x31), GaugeFormat (card text). Unit tests: EngineTests/ via Package.swift (`swift test`).
   Sources/      AppDelegate (starts TripEngine + BLEBridge before UI), WebViewController (WKWebView + bridge),
+                PhotoReader (camera + on-device text recognition for pump displays and receipts),
                 BLEBridge (CoreBluetooth link, pending reconnect, state restoration), ObdLink (page/app take turns
                 on the line), TripEngine (background polling, trip, card, page sync), TripStore (files),
                 LiveGauges (ActivityKit; stub in Basic)
@@ -79,9 +86,10 @@ docs/NATIVE_APP.md   iPhone app architecture, device testing checklist, iOS limi
 - `tests/natapp.js`: iPhone app with a fake trip engine: lease before writing, header reset on hand-back, reinit after
   an adapter restart, reconnecting UI, resume after a page reload, demo kept separate
 - `ios/EngineTests` (`swift test`, CI only): reply parsing, trip math (never fills gaps), gauge text
-- `tests/feat.js`: vehicle lookup/photos (mocked fetch), fuel & MPG, fill-ups
+- `tests/feat.js`: vehicle lookup/photos (mocked fetch), fuel & MPG, fill-ups, Edit Vehicle, pump photo and receipt parsing
 - `tests/demo.js`: demo mode in both themes, checks for page errors
-- `tests/nav.js`: tab bar, per-tab stacks, badge, offline code lookup, swipe back, sheet drag, remembered tab
+- `tests/nav.js`: Garage first, add a car by hand, Service (overdue, one visit logs two jobs, odometer), five tabs,
+  per-tab stacks, badge, offline code lookup, swipe back, sheet drag, remembered tab, demo keeps your car separate
 
 Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, KA, getRECS, getB, odoCheck, refMPG, ACT, connect, push, pop, selectTab, getVEH` for tests.
 
@@ -94,8 +102,9 @@ Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, K
 3. **Try every notify/write channel.** If ATZ/ATI get no answer (`err.code === 'NOANSWER'`), RealBackend calls
    `nextChannel()` before giving up.
 4. **Native bridge contract** (page -> `nativePost({op, ...})`, app -> `window.__nativeBle.*`):
-   - ops: `connect` (answers at once if already linked), `write`, `disconnect` (stops logging + reconnecting),
-     `lease` {on}, `readings` {v: {key: [value, ageMs]}, alert}, `config` {cfg: lgCfg + enabled, vin, sup},
+   - ops: `connect` (answers at once if already linked), `write`, `disconnect` (stops logging + reconnecting), `ocr` {id, kind}
+     (answer: `window.__nativeOcr(id, {lines:[{t,x,y,w,h}], image})` or null),
+     `lease` {on}, `readings` {v: {key: [value, ageMs]}, alert}, `config` {cfg: lgCfg + enabled, vin, sup, codes},
      `trip` {action: state | new | export | logging}, `fetch` (host allow-list), `share`, `theme`
    - callbacks: `onStatus`, `onConnected`, `onError`, `onData`, `onDisconnect` (gave up), `onLinkState`
      ('reconnecting' | 'up'), `onLease` {granted, touched, reinit}, `onTrip` {trip, inst, link, recent, logging...}

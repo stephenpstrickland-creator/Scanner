@@ -24,13 +24,14 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   click('[data-act="connect"]');
   try { await until(() => w.__scanner.S.mode === 'live', 20000, 'connect'); } catch (e) { console.log('mode', w.__scanner.S.mode, 'status', w.__scanner.S.status, 'log', log.slice(0,20), 'alert', txt('#al-m')); throw e; }
   await until(() => w.__scanner.S.codes && !w.__scanner.S.codesLoading, 20000, 'codes');
-  ok(/2007 Toyota/.test(txt('#carcard')), 'vehicle name: ' + txt('#carcard b'));
-  ok(txt('#t-codes') === '3 found', 'tile codes ' + txt('#t-codes'));
+  ok(/Tacoma|Toyota/.test(txt('#carcard b')) && w.__scanner.getVEH().year == 2007, 'vehicle name: ' + txt('#carcard b'));
+  ok(!w.__scanner.G.shown && w.__scanner.S.car === w.__scanner.getB().vin, 'connecting opened the car from the Garage');
+  ok(txt('#h-codes') === '3' && /P0441/.test(txt('#carcard')), 'home codes ' + txt('#h-codes'));
   await until(() => txt('#h-rpm') !== '—', 8000, 'home rpm');
   ok(txt('#h-rpm') === '700', 'rpm ' + txt('#h-rpm'));
   // test results load in the background after codes and show on the Readiness tile
   await until(() => w.__scanner.S.tests && !w.__scanner.S.testsLoading, 20000, 'background tests');
-  ok(/7\/8 ready · 2 tests failed/.test(txt('#t-ready')), 'ready tile ' + txt('#t-ready'));
+  ok(txt('#h-ready') === '7 of 8' && /Monitor tests2 failed/.test(txt('#diagbody')), 'readiness on home + failed tests on Diagnose ' + txt('#h-ready'));
   // codes screen + sheet
   click('[data-go="codes"]'); await sleep(200);
   ok(d.querySelectorAll('#codesbody [data-act="openCode"]').length === 3, 'codes rows');
@@ -152,7 +153,7 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   // clear engine codes
   click('#sheet [data-act="closeSheet"]'); click('[data-act="clearEngine"]'); await sleep(50); click('#al-ok');
   await until(() => w.__scanner.S.codes && w.__scanner.S.codes.stored.length === 0, 20000, 'engine clear');
-  ok(txt('#t-codes') === 'No codes', 'cleared tile');
+  ok(txt('#h-codes') === '0', 'cleared on home');
   console.log(`  commands sent: ${log.length}; errors: ${errs.length ? errs : 'none'}`);
   ok(!errs.length, 'no js errors');
   if (NATIVE) {
@@ -160,6 +161,21 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
     console.log('  app engine:', nat.readings.length, 'reading rounds; last keys', lr && Object.keys(lr.v).join(','), '| config keys', lc && lc.keys.join(','), '| sup', lc && lc.sup.length);
     ok(nat.readings.length >= 5 && lr.v.speed && lr.v.maf && lr.v.speed.length === 2, 'readings with ages sent to the trip engine');
     ok(lc && lc.keys.length === 4 && lc.enabled === true && lc.sup.includes(0x0D) && lc.vin, 'gauge config + supported PIDs + VIN sent');
+    ok(lc.keys.join() === 'cool,volt,tmpg,codes' && lc.labels[3] === 'Codes' && typeof lc.codes === 'number', 'default Live Activity items include Codes: ' + lc.keys + ' codes=' + lc.codes);
+    // Settings: pick up to four items for CarPlay and the Lock Screen
+    w.__scanner.ACT.lgPicker(); await sleep(50);
+    ok(/4 of 4 picked/.test(txt('#sh-b')), 'picker shows 4 of 4: ' + txt('#sh-t') + ' / ' + (txt('#sh-b') || '').slice(0, 80));
+    click('#lg-list [data-k="speed"]'); await sleep(50);
+    ok(w.__scanner.LG.keys.length === 4 && !w.__scanner.LG.keys.includes('speed') && /Up to 4/.test(txt('#hudtxt')), 'a fifth is refused');
+    click('#lg-list [data-k="tmpg"]'); await sleep(50); click('#lg-list [data-k="speed"]'); await sleep(50);
+    ok(w.__scanner.LG.keys.join() === 'cool,volt,codes,speed' && /4 of 4 picked/.test(txt('#sh-b')), 'remove one, add another: ' + w.__scanner.LG.keys);
+    click('#lg-list [data-k="codes"]'); click('#lg-list [data-k="speed"]'); click('#lg-list [data-k="volt"]'); await sleep(50);
+    ok(w.__scanner.LG.keys.join() === 'cool' && /1 of 4/.test(txt('#sh-b')), 'down to one');
+    click('#lg-list [data-k="cool"]'); await sleep(50);
+    ok(w.__scanner.LG.keys.join() === 'cool', 'keeps at least one');
+    await sleep(1300);
+    ok(nat.config[nat.config.length - 1].keys.join() === 'cool', 'new choice sent to the app');
+    w.__scanner.ACT.closeSheet();
     ok(nat.gauges === undefined && !gauges.length, 'no old-style gauge updates');
     ok(nat.lease.filter((x) => x).length >= 2, 'lease renewed while on screen');
     // phone locks: page gives the line back and stops writing

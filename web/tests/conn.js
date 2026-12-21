@@ -33,8 +33,8 @@ const alertText = (d) => d.querySelector('#alertscrim').classList.contains('on')
     const dom = makeDom(dev), d = dom.window.document; await sleep(300);
     d.querySelector('[data-act="connect"]').click();
     let saw = false;
-    for (let i = 0; i < 300 && !/RPM/.test(d.querySelector('#carcard').textContent); i++) { await sleep(100); if (/another channel/.test(d.querySelector('#carcard').textContent)) saw = true; }
-    ok(silentWrites > 0, 'A: tried the preferred (silent) channel first'); ok(/RPM/.test(d.querySelector('#carcard').textContent), 'A: connected on second channel');
+    for (let i = 0; i < 300 && !/Engine speed/.test(d.querySelector('#carcard').textContent); i++) { await sleep(100); if (/another channel/.test(d.querySelector('#carcard').textContent)) saw = true; }
+    ok(silentWrites > 0, 'A: tried the preferred (silent) channel first'); ok(/Engine speed/.test(d.querySelector('#carcard').textContent), 'A: connected on second channel');
     console.log('  A alert:', alertText(d).slice(0, 80)); ch.sim.kill(); 
   }
   // B: adapter busy (GATT connect never finishes) -> clear message, not endless spinner

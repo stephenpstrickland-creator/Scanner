@@ -8,6 +8,7 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
     private let engine = TripEngine.shared
     private var ble: BLEBridge { engine.ble }
     private var darkTheme = true
+    private var photoReader: PhotoReader?
 
     override var preferredStatusBarStyle: UIStatusBarStyle { darkTheme ? .lightContent : .darkContent }
     override var prefersHomeIndicatorAutoHidden: Bool { false }
@@ -86,6 +87,15 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
                 let text = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
                 DispatchQueue.main.async { self?.callJS("__nativeFetch", [id, text]) }
             }.resume()
+        case "ocr":
+            // Pump display or receipt photo: camera, then on-device text recognition (PhotoReader.swift).
+            guard let id = body["id"] as? String, photoReader == nil else { return }
+            let reader = PhotoReader(presenter: self)
+            photoReader = reader
+            reader.start { [weak self] json in
+                self?.photoReader = nil
+                self?.webView.evaluateJavaScript("if (window.__nativeOcr) window.__nativeOcr(\(Self.jsString(id)), \(json));", completionHandler: nil)
+            }
         case "share":
             share(name: body["name"] as? String ?? "scan.csv", text: body["data"] as? String ?? "")
         case "theme":
@@ -115,6 +125,12 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
 
     // If the web content process is ended by iOS (memory), reload the page; the trip lives in TripEngine.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    /// A JavaScript string literal for any text.
+    static func jsString(_ s: String) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: [s]), let w = String(data: data, encoding: .utf8) else { return "\"\"" }
+        return String(w.dropFirst().dropLast())
+    }
 
     /// Calls window.<fn>(...args) with the arguments safely JSON-encoded.
     private func callJS(_ fn: String, _ args: [String]) {

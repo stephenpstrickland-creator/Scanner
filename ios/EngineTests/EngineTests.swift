@@ -116,5 +116,13 @@ final class GaugeFormatTests: XCTestCase {
         XCTAssertEqual(GaugeFormat.alert(raw: ["cool": 112], tempF: true), "Engine hot: 234°F")
         XCTAssertEqual(GaugeFormat.alert(raw: ["volt": 12.1, "rpm": 800], tempF: true), "Not charging: 12.1 V")
         XCTAssertEqual(GaugeFormat.alert(raw: ["volt": 14.0, "rpm": 800], tempF: true), "")
+        // codes count comes from the page; orange when there are any
+        var c2 = GaugeConfig(["keys": ["codes", "cool"], "codes": 3])
+        XCTAssertEqual(c2.keys, ["codes", "cool"])
+        XCTAssertEqual(GaugeFormat.item("codes", label: "Codes", cfg: c2, raw: [:], trip: nil, inst: nil).value, "3")
+        XCTAssertEqual(GaugeFormat.item("codes", label: "Codes", cfg: c2, raw: [:], trip: nil, inst: nil).level, 1)
+        c2.codes = nil
+        XCTAssertEqual(GaugeFormat.item("codes", label: "Codes", cfg: c2, raw: [:], trip: nil, inst: nil).value, "—")
+        XCTAssertEqual(GaugeFormat.items(c2, raw: ["cool": 90], trip: nil, inst: nil).count, 2)
     }
 }

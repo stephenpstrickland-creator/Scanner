@@ -32,8 +32,8 @@ targets:
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64]
         NSBluetoothAlwaysUsageDescription: Scanner uses Bluetooth to talk to your OBD-II adapter, also in the background to keep logging your trip.
-        NSCameraUsageDescription: Take a photo of your vehicle for the home screen.
-        NSPhotoLibraryUsageDescription: Choose a photo of your vehicle for the home screen.
+        NSCameraUsageDescription: Take photos of your vehicle, the gas pump display and service receipts. The numbers are read on your phone.
+        NSPhotoLibraryUsageDescription: Choose a photo of your vehicle, a gas pump display or a receipt.
         ITSAppUsesNonExemptEncryption: false
         NSSupportsLiveActivities: true
         UIBackgroundModes: [bluetooth-central]
@@ -72,8 +72,8 @@ targets:
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64]
         NSBluetoothAlwaysUsageDescription: Scanner uses Bluetooth to talk to your OBD-II adapter, also in the background to keep logging your trip.
-        NSCameraUsageDescription: Take a photo of your vehicle for the home screen.
-        NSPhotoLibraryUsageDescription: Choose a photo of your vehicle for the home screen.
+        NSCameraUsageDescription: Take photos of your vehicle, the gas pump display and service receipts. The numbers are read on your phone.
+        NSPhotoLibraryUsageDescription: Choose a photo of your vehicle, a gas pump display or a receipt.
         ITSAppUsesNonExemptEncryption: false
         UIBackgroundModes: [bluetooth-central]
     settings:

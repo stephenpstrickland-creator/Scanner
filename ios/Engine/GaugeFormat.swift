@@ -13,12 +13,13 @@ struct GaugeConfig {
     var voltPid = false
     var supported: Set<Int> = []
     var enabled = true           // Live Activity on/off
+    var codes: Int? = nil        // engine codes the page last read (nil = not read yet)
 
     init() {}
 
     /// From the page's JSON (lgCfg() in app.js).
     init(_ d: [String: Any]) {
-        if let k = d["keys"] as? [String], !k.isEmpty { keys = Array(k.prefix(4)) }
+        if let k = d["keys"] as? [String], !k.isEmpty { keys = Array(k.prefix(4)) }   // 1 to 4 items, picked in Settings
         labels = d["labels"] as? [String] ?? []
         tempF = d["tempF"] as? Bool ?? true
         mph = d["mph"] as? Bool ?? true
@@ -29,6 +30,7 @@ struct GaugeConfig {
         voltPid = d["voltPid"] as? Bool ?? false
         if let s = d["sup"] as? [NSNumber] { supported = Set(s.map { $0.intValue }) }
         enabled = d["enabled"] as? Bool ?? true
+        if let c = d["codes"] as? NSNumber, c.intValue >= 0 { codes = c.intValue }
     }
 }
 
@@ -42,9 +44,9 @@ struct GaugeText: Equatable {
 /// Gauge wording and warning rules. Keep in step with lgItem / lgAlert in web/app.js.
 enum GaugeFormat {
     static let names: [String: String] = [
-        "cool": "Coolant", "tmpg": "Trip MPG", "impg": "Instant MPG", "cost": "Trip cost", "volt": "Battery",
-        "rpm": "RPM", "speed": "Speed", "fuel": "Fuel level", "oil": "Oil temp", "iat": "Intake temp",
-        "load": "Engine load", "tps": "Throttle", "dist": "Distance", "time": "Trip time",
+        "cool": "Coolant", "tmpg": "Trip mpg", "impg": "Instant mpg", "cost": "Trip cost", "volt": "Battery",
+        "rpm": "Engine speed", "speed": "Speed", "fuel": "Fuel level", "oil": "Oil temp", "iat": "Intake temp",
+        "load": "Engine load", "tps": "Throttle", "dist": "Distance", "time": "Trip time", "codes": "Codes",
     ]
 
     static func temp(_ c: Double, f: Bool) -> (String, String) {
@@ -87,7 +89,9 @@ enum GaugeFormat {
         case "speed":
             if let v = raw["speed"] { it.value = String(Int((cfg.mph ? v / 1.609 : v).rounded())); it.unit = cfg.mph ? "mph" : "km/h" }
         case "rpm":
-            if let v = raw["rpm"] { it.value = v >= 1000 ? String(format: "%d,%03d", Int(v) / 1000, Int(v) % 1000) : String(Int(v)) }
+            if let v = raw["rpm"] { it.value = v >= 1000 ? String(format: "%d,%03d", Int(v) / 1000, Int(v) % 1000) : String(Int(v)); it.unit = "rpm" }
+        case "codes":
+            if let n = cfg.codes { it.value = String(n); it.level = n > 0 ? 1 : 0 }
         default:
             if let v = raw[k] { it.value = String(Int(v.rounded())); it.unit = "%" }
         }

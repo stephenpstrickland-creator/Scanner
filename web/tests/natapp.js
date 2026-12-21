@@ -40,7 +40,7 @@ const alertOn = (d) => d.querySelector('#alertscrim').classList.contains('on');
     const { sim, st, dom } = fakeApp({ grantDelay: 800 });
     const w = dom.window, d = w.document, sc = w.__scanner; await sleep(400);
     d.querySelector('[data-act="connect"]').click();
-    ok(await waitFor(() => /RPM/.test(card(d)), 30000), 'connected');
+    ok(await waitFor(() => /Engine speed/.test(card(d)), 30000), 'connected');
     ok(st.grantedAt && st.firstWriteAt >= st.grantedAt, 'first command only after the app lent the line');
     // the app used the line while the page was away: the page forgets its module header; restart -> set up again
     const e = sc.getB().e; e.selTx = 0x7E0; e.enhActive = true;
@@ -50,13 +50,13 @@ const alertOn = (d) => d.querySelector('#alertscrim').classList.contains('on');
     w.__nativeBle.onLease({ granted: true, reinit: true });
     ok(await waitFor(() => st.log.slice(n1).includes('ATZ'), 10000), 'adapter restarted: page sets it up again');
     await waitFor(() => !sc.S.busy, 10000); await sleep(500);
-    ok(sc.S.mode === 'live' && /RPM/.test(card(d)), 'still live after the set-up');
+    ok(sc.S.mode === 'live' && /Engine speed/.test(card(d)), 'still live after the set-up');
     w.__nativeBle.onLinkState('reconnecting'); await sleep(200);
     ok(sc.S.mode === 'connecting' && /Reconnecting to V011/.test(card(d)), 'reconnecting shown: ' + sc.S.status);
     ok(!alertOn(d) && d.querySelector('[data-act="cancelConnect"]'), 'no error popup; Cancel available');
     const n0 = st.log.length;
     w.__nativeBle.onLinkState('up');
-    ok(await waitFor(() => sc.S.mode === 'live' && /RPM/.test(card(d)), 30000), 'live again after the link came back');
+    ok(await waitFor(() => sc.S.mode === 'live' && /Engine speed/.test(card(d)), 30000), 'live again after the link came back');
     ok(st.log.slice(n0).includes('ATZ'), 'page set the adapter up again');
     // a lost "reconnecting" event is caught from the next trip update
     w.__nativeBle.onTrip({ trip: { id: 'a', start: 1, last: 2, miles: 0, gal: 0, secs: 0, idle: 0, ppg: 3, gapMiles: 0, gapSecs: 0, gaps: 0 }, link: 'reconnecting', logging: true, recent: [] });
@@ -69,9 +69,9 @@ const alertOn = (d) => d.querySelector('#alertscrim').classList.contains('on');
   {
     const { sim, st, dom } = fakeApp({ linked: true });
     const w = dom.window, d = w.document, sc = w.__scanner;
-    ok(await waitFor(() => sc.S.mode === 'live' && /RPM/.test(card(d)), 30000), 'resumed the live session after reload');
+    ok(await waitFor(() => sc.S.mode === 'live' && /Engine speed/.test(card(d)), 30000), 'resumed the live session after reload');
     ok(st.ops.filter((m) => m.op === 'connect').length === 1, 'reused the existing link');
-    ok(sc.F.trip && sc.F.trip.native && sc.F.trip.miles >= 4, 'trip from the app engine');
+    await sleep(200); ok(sc.F.trip && sc.F.trip.native && sc.F.trip.miles >= 4, 'trip from the app engine: ' + JSON.stringify(sc.F.trip));
     sim.kill();
   }
   // D: demo mode inside the app keeps its own trip

@@ -272,12 +272,13 @@ class DemoBackend {
 }
 
 // ---------------------------------------------------------------- navigation
-// Four tabs, each with its own stack of screens. S.stack is always the current tab's stack.
+// Five tabs, each with its own stack of screens. S.stack is always the current tab's stack.
+// The Garage sits above them all (it's the first screen); picking a car opens its Home.
 const TITLES = { mpg: 'Fuel', home: 'Home', live: 'Live', codes: 'Codes', ready: 'Readiness', systems: 'Systems', module: 'Module', misfire: 'Misfire', tests: 'Tests', health: 'Health', alerts: 'Alerts', replay: 'Replay', fuel: 'Fuel Trim', extra: 'Extra',
-  livetab: 'Live', diag: 'Diagnose', log: 'Log', recs: 'Recordings' };
-const TABS = { home: 'home', live: 'livetab', diag: 'diag', log: 'log' };
-S.stacks = { home: ['home'], live: ['livetab'], diag: ['diag'], log: ['log'] };
-S.tab = TABS[store.get('tab', 'home')] ? store.get('tab', 'home') : 'home';
+  livetab: 'Live', diag: 'Diagnose', log: 'Trips', recs: 'Recordings', service: 'Service' };
+const TABS = { home: 'home', live: 'livetab', diag: 'diag', service: 'service', trips: 'log' };
+S.stacks = { home: ['home'], live: ['livetab'], diag: ['diag'], service: ['service'], trips: ['log'] };
+S.tab = (() => { const t = store.get('tab', 'home') === 'log' ? 'trips' : store.get('tab', 'home'); return TABS[t] ? t : 'home'; })();
 Object.defineProperty(S, 'stack', { get: () => S.stacks[S.tab], set: (v) => { S.stacks[S.tab] = v; }, enumerable: true });
 const view = (n) => $('#v-' + n);
 const top = () => S.stack[S.stack.length - 1];
@@ -330,6 +331,7 @@ function onShow(n) {
   if (n === 'livetab') renderLiveTab();
   if (n === 'diag') renderDiag();
   if (n === 'log') renderLog();
+  if (n === 'service') renderService();
   if (n === 'recs') renderRecs();
   if (n === 'home') renderHome();
   if (n === 'codes') { renderCodes(); if (!S.codes && !S.codesLoading) loadCodes(); }
@@ -359,8 +361,8 @@ function alertBox(o) {
   no.onclick = () => { close(); if (o.onCancel) o.onCancel(); };
   ok.onclick = () => { close(); if (o.onOk) o.onOk(); };   // synchronous: keeps the tap gesture for Bluetooth
 }
-function openSheet(title, html) { $('#sh-t').textContent = title; $('#sh-b').innerHTML = html; $('#sheetscrim').classList.add('on'); $('#sheet').classList.add('on'); document.body.classList.add('sheeton'); }
-function closeSheet() { $('#sheetscrim').classList.remove('on'); $('#sheet').classList.remove('on'); document.body.classList.remove('sheeton'); }
+function openSheet(title, html) { S.sheetCode = null; $('#sh-t').textContent = title; $('#sh-b').innerHTML = html; $('#sheetscrim').classList.add('on'); $('#sheet').classList.add('on'); document.body.classList.add('sheeton'); }
+function closeSheet() { S.sheetCode = null; $('#sheetscrim').classList.remove('on'); $('#sheet').classList.remove('on'); document.body.classList.remove('sheeton'); }
 
 // ---- gestures: swipe from the left edge to go back, drag a sheet down to close it
 const SW = { kind: null, block: 0 };
@@ -435,6 +437,7 @@ function segSet(seg, val) {
 function onSeg(seg, val) {
   segSet(seg, val);
   if (['live', 'mis', 'mpg'].includes(seg)) store.set('seg.' + seg, val);   // remembered for next launch
+  if (seg === 'svcview') { S.svcView = val; renderService(); }
   if (seg === 'live') { S.liveMode = val; ['gauges', 'list', 'graph'].forEach((m) => $('#p-' + m).classList.toggle('on', m === val)); updateLive(); }
   if (seg === 'mis') { S.misMode = val; renderMis(); }
   if (seg === 'gwin') { S.gWin = +val; store.set('graph.win', val); GL.cur = null; drawGraph(true); }
@@ -462,6 +465,7 @@ async function connect(demo) {
     await b.connect((s) => { if (S.pending === b) { S.status = s; renderHome(); } });
     if (S.pending !== b) { try { b.disconnect(); } catch (e) { /* ignore */ } return; }
   } catch (err) {
+    if (S.pending === b && G.shown) renderGarage();
     if (S.pending !== b) return;
     S.pending = null;
     S.mode = 'off'; S.status = '';
@@ -475,17 +479,19 @@ async function connect(demo) {
   B = b; S.status = 'Identifying your vehicle...';
   S.makeKey = makeFromVIN(B.vin) || store.get('make', null);
   resetData();
+  if (!demo && B.adapterName) store.set('adapter', B.adapterName);
   if (B.vin) {
-    store.set('lastVin', B.vin);
-    VEH = loadVeh(B.vin) || basicVeh(B.vin); saveVeh(VEH);
-    loadFuel(B.vin);
-    // Wait briefly for the exact model (cached after the first time) so the right vehicle drives in.
-    const look = lookupVehicle(B.vin).then(ensurePhotos);
+    if (demo) { G.before = S.car; VEH = Object.assign(loadVeh('demo') || basicVeh(B.vin, 'demo'), { id: 'demo' }); }
+    else { store.set('lastVin', B.vin); const id = garageClaim(B.vin); VEH = loadVeh(id) || basicVeh(B.vin, id); VEH.id = id; saveVeh(VEH); useCar(id, true); }
+    loadFuel(carId(VEH));
+    // Wait briefly for the exact model (cached after the first time) so the right vehicle shows.
+    const look = lookupVehicle(B.vin, carId(VEH)).then(ensurePhotos);
     const v = await Promise.race([look, sleep(2500).then(() => null)]);
-    if (v) VEH = v;
-    else look.then((x) => { if (x && B && x.vin === B.vin) { VEH = x; setTimeout(() => { if (top() === 'home') renderHome(); }, Math.max(0, S.arriveUntil - Date.now())); } });
-  } else { VEH = null; loadFuel('none'); }
-  hlLoad(B.vin);
+    if (v) VEH = Object.assign(v, demo ? { id: 'demo' } : {});
+    else look.then((x) => { if (x && B && x.vin === B.vin) { VEH = Object.assign(x, S.mode === 'demo' ? { id: 'demo' } : {}); renderHome(); renderGarage(); } });
+  } else if (!VEH) { loadFuel('none'); }
+  hlLoad(carId(VEH));
+  if (G.shown && (demo || store.get('autoOpen', '1') === '1')) hideGarage();
   S.mode = demo ? 'demo' : 'live';
   hlStart();
   S.arrive = true; S.arriveUntil = Date.now() + 2600;
@@ -509,7 +515,10 @@ function disconnect() {
   if (F.trip) saveFuel();
   hlFinish(false, true);
   if (B) B.disconnect();
-  B = null; S.mode = 'off'; S.rec = false; resetData(); goHome(); renderHome(); closeSheet(); keepAwake();
+  const wasDemo = S.mode === 'demo';
+  B = null; S.mode = 'off'; S.rec = false; resetData();
+  if (wasDemo) { const id = G.before; G.before = null; if (id) useCar(id); else { VEH = null; loadFuel('none'); hlLoad('none'); } }
+  goHome(); renderHome(); closeSheet(); keepAwake();
 }
 function onDisconnected() {
   if (S.mode !== 'live') return;
@@ -626,9 +635,10 @@ function getJSON(url, ms) {
   return fetch(url, ctl ? { signal: ctl.signal } : {}).then((r) => r.json()).finally(() => clearTimeout(t));
 }
 
-const vehKey = (vin) => 'veh.' + (vin || 'none');
-function loadVeh(vin) { try { return JSON.parse(store.get(vehKey(vin), 'null')); } catch (e) { return null; } }
-function saveVeh(v) { if (v) store.set(vehKey(v.vin), JSON.stringify(v)); }
+const vehKey = (id) => 'veh.' + (id || 'none');
+const carId = (v) => (v ? v.id || v.vin || 'none' : 'none');
+function loadVeh(id) { try { const v = JSON.parse(store.get(vehKey(id), 'null')); if (v && !v.id) v.id = id; return v; } catch (e) { return null; } }
+function saveVeh(v) { if (v && v.id !== 'demo') store.set(vehKey(carId(v)), JSON.stringify(v)); }
 const titleCase = (s) => String(s || '').toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()).replace(/\b(Bmw|Gmc|Ram|Mg|Byd)\b/g, (m) => m.toUpperCase());
 function bodyFromClass(c) {
   c = (c || '').toLowerCase();
@@ -637,14 +647,15 @@ function bodyFromClass(c) {
   if (/van/.test(c)) return 'van';
   return 'sedan';
 }
-function basicVeh(vin) {
-  const mk = makeFromVIN(vin);
-  return { vin, make: mk ? VEHICLE_DB[mk].name.split(' /')[0] : '', model: '', year: modelYear(vin) || '', body: 'sedan', disp: null, paint: '#B8BCC2', src: 'vin' };
+function basicVeh(vin, id) {
+  const mk = vin ? makeFromVIN(vin) : null;
+  return { id: id || vin, vin: vin || '', make: mk ? VEHICLE_DB[mk].name.split(' /')[0] : '', model: '', year: (vin && modelYear(vin)) || '', body: 'truck', disp: null, paint: '#B8BCC2', src: vin ? 'vin' : 'hand' };
 }
 // Exact year/make/model/body from the free NHTSA VIN decoder; cached per VIN.
-async function lookupVehicle(vin) {
+async function lookupVehicle(vin, id) {
   if (!vin) return null;
-  let v = loadVeh(vin) || basicVeh(vin);
+  let v = loadVeh(id || vin) || basicVeh(vin, id);
+  if (S.mode === 'demo' || (S.pending && S.pending instanceof DemoBackend)) v.id = 'demo';
   if (v.src !== 'nhtsa') {
     try {
       const j = await getJSON('https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/' + encodeURIComponent(vin) + '?format=json');
@@ -722,10 +733,17 @@ window.__heroImgFail = (img) => {
 };
 function vehTitle(v) {
   if (!v) return 'Vehicle';
-  const saved = store.get('vname.' + v.vin, '');
-  if (saved) return saved;
-  return [v.year, v.make, v.model].filter(Boolean).join(' ') || 'Vehicle';
+  return [v.year, v.make, v.model].filter(Boolean).join(' ') || carNick(v);
 }
+// Short name shown as the big title (Tacoma, Montero). You can rename it in Edit Vehicle.
+function carNick(v) {
+  if (!v) return 'Scanner';
+  const saved = v.nick || store.get('vname.' + carId(v), '');
+  if (saved) return saved;
+  const m = String(v.model || '').split(/[\s/]+/)[0];
+  return m || v.make || 'Vehicle';
+}
+const carFull = (v) => (v ? [v.year, v.make, v.model].filter(Boolean).join(' ') + (v.disp ? ' ' + (+v.disp).toFixed(1) : '') : '');
 function vehSub(v) {
   if (!v) return '';
   return [v.disp ? v.disp.toFixed(1) + 'L' + (v.cyl ? ' V' + v.cyl : '') : '', v.drive, v.bodyClass].filter(Boolean).join(' · ');
@@ -786,23 +804,24 @@ function carSVG(body, paint, cls) {
   return g;
 }
 
-function heroPhoto() {
-  const vin = VEH ? VEH.vin : store.get('lastVin', '');
-  const own = vin ? store.get(photoKey(vin), '') : '';
-  if (own && !(VEH && VEH.useOwn === false)) return { url: own, credit: '' };
-  if (VEH && VEH.photos && VEH.photoIdx >= 0 && VEH.photos[VEH.photoIdx]) return VEH.photos[VEH.photoIdx];
+function heroPhoto(v) {
+  v = v === undefined ? VEH : v;
+  const own = v ? store.get(photoKey(carId(v)), '') : '';
+  if (own && !(v && v.useOwn === false)) return { url: own, credit: '' };
+  if (v && v.photos && v.photoIdx >= 0 && v.photos[v.photoIdx]) return v.photos[v.photoIdx];
   return null;
 }
-function heroArt(cls) {
-  const ph = heroPhoto();
-  if (ph) return '<img class="carphoto ' + (cls || '') + '" src="' + esc(ph.url) + '" alt="' + esc(VEH ? vehTitle(VEH) : 'Your vehicle') + '" onerror="__heroImgFail(this)">' +
+function heroArt(cls, v) {
+  v = v === undefined ? VEH : v;
+  const ph = heroPhoto(v);
+  if (ph) return '<img class="carphoto ' + (cls || '') + '" src="' + esc(ph.url) + '" alt="' + esc(v ? vehTitle(v) : 'Your vehicle') + '"' + (v === VEH ? ' onerror="__heroImgFail(this)"' : '') + '>' +
     (ph.credit ? '<span class="credit">' + esc(ph.credit) + '</span>' : '');
-  return carSVG(VEH ? VEH.body : 'sedan', VEH ? VEH.paint : '#8E8E93', cls);
+  return carSVG(v ? v.body : 'truck', v ? v.paint : '#8E8E93', cls);
 }
 
 function vehicleSheet() {
-  if (!VEH) { hud('Connect first', 'i-info'); return; }
-  const v = VEH, own = store.get(photoKey(v.vin), ''), photos = v.photos || [];
+  if (!VEH) { hud('Pick a car in the Garage', 'i-info'); return; }
+  const v = VEH, own = store.get(photoKey(carId(v)), ''), photos = v.photos || [];
   const sel = own && v.useOwn !== false ? 'own' : v.photoIdx >= 0 && photos[v.photoIdx] ? v.photoIdx : 'art';
   const tile = (key, inner, label) => '<button class="ptile tap' + (String(sel) === String(key) ? ' on' : '') + '" data-act="choosePic" data-k="' + key + '" aria-label="' + esc(label) + '">' + inner + '</button>';
   let tiles = '';
@@ -811,26 +830,34 @@ function vehicleSheet() {
   tiles += tile('art', carSVG(v.body, v.paint, ''), 'Illustration');
   const sw = PAINTS.map((p) => '<button class="swatch tap' + (p[1] === v.paint ? ' on' : '') + '" data-act="setPaint" data-c="' + p[1] + '" aria-label="' + p[0] + '" style="background:' + p[1] + '"></button>').join('');
   const searching = v.photos === undefined && v.src === 'nhtsa';
-  openSheet('Your Vehicle',
+  const F_ = (id, label, val, ph, type) => '<div class="row"><span class="grow">' + label + '</span><input type="' + (type || 'text') + '" ' + (type === 'number' ? 'inputmode="decimal" ' : '') + 'id="' + id + '" value="' + esc(val === null || val === undefined ? '' : val) + '" placeholder="' + esc(ph || '') + '" aria-label="' + label + '"></div>';
+  openSheet('Edit Vehicle',
     '<div class="vprev' + (sel === 'art' ? '' : ' photo') + '">' + heroArt('') + '</div>' +
-    '<div class="cap">Picture</div><div class="ptiles">' + tiles + '</div>' +
-    (searching ? '<p class="foot" style="text-align:left;margin:0 4px">Looking for photos of your model...</p>'
-      : (!photos.length ? '<p class="foot" style="text-align:left;margin:0 4px">No photos of this model found online right now. Use your own photo below.</p>' : '')) +
-    '<div class="group"><button class="row tap" data-act="pickPhoto"><span class="grow" style="color:var(--blueT)">' + (own ? 'Replace My Photo' : 'Use My Own Photo') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
-    (own ? '<button class="row tap" data-act="removePhoto"><span class="grow" style="color:var(--redT)">Remove My Photo</span></button>' : '') + '</div>' +
-    '<p class="foot" style="text-align:left;margin:0 4px">Tip: in the Photos app, touch and hold your truck in a picture, tap <b>Share</b> to lift it off the background, save it, then choose it here for a clean cut-out look.</p>' +
-    (sel === 'art' ? '<div class="cap">Illustration color</div><div class="swatches">' + sw + '</div>' +
-      '<div class="cap">Body style</div><div class="seg" data-seg="body"><span class="ind"></span>' + BODY_STYLES.map((b) => '<button data-val="' + b[0] + '">' + b[1] + '</button>').join('') + '</div>' : '') +
+    '<div class="ptiles">' + tiles + '</div>' +
+    (searching ? '<p class="foot">Looking for photos of your model…</p>' : '') +
+    '<div class="group"><button class="row tap act" data-act="pickPhoto"><span class="grow">' + (own ? 'Replace my photo' : 'Use my own photo') + '</span></button>' +
+    (own ? '<button class="row tap dest" data-act="removePhoto"><span class="grow">Remove my photo</span></button>' : '') + '</div>' +
+    (sel === 'art' ? '<div class="swatches">' + sw + '</div>' +
+      '<div class="seg" data-seg="body"><span class="ind"></span>' + BODY_STYLES.map((b) => '<button data-val="' + b[0] + '">' + b[1] + '</button>').join('') + '</div>' : '') +
     '<div class="cap">Details</div><div class="group">' +
-    '<div class="row"><span class="grow">Name</span><input type="text" id="vname" value="' + esc(vehTitle(v)) + '" aria-label="Vehicle name"></div>' +
-    '<div class="row"><span class="grow">Engine size (L)</span><input type="number" inputmode="decimal" step="0.1" id="vdisp" value="' + (v.disp || '') + '" placeholder="e.g. 4.0" aria-label="Engine size in liters"></div>' +
-    '<div class="row"><span class="grow">VIN</span><span class="val num">' + esc(v.vin) + '</span></div></div>' +
-    '<p class="foot">Year, make and model come from the NHTSA VIN decoder. Photos come from NHTSA (public domain) or Wikimedia Commons (free licenses, credited on the picture) and may not match your exact trim or color.</p>');
+    F_('vname', 'Name', carNick(v), 'Tacoma') + F_('v-year', 'Year', v.year, '2007', 'number') + F_('v-make', 'Make', v.make, 'Toyota') + F_('v-model', 'Model', v.model, 'Tacoma') +
+    F_('vdisp', 'Engine (L)', v.disp, '4.0', 'number') + F_('v-vin', 'VIN', v.vin, '17 characters') + F_('v-plate', 'Plate', v.plate, 'Add') + F_('v-color', 'Color', v.color, 'Add') +
+    F_('v-tires', 'Tires', v.tires, 'Add size') + F_('v-oil', 'Oil', v.oil, '5W-30') + '</div>' +
+    (v.vin ? '<div class="group"><button class="row tap act" data-act="vinLookup"><span class="grow">Fill in from VIN</span></button></div>' : '') +
+    '<div class="cap">Mileage</div><div class="group">' + F_('v-odo', 'Odometer (mi)', odoNow(v), 'Add', 'number') + '</div>' +
+    '<p class="foot">Your number plus the miles the app counts on drives. Fill-ups and service visits update it.</p>' +
+    (store.get('adapter', '') && v.vin ? '<div class="group"><div class="row"><span class="grow">Adapter</span><span class="val">' + esc(store.get('adapter', '')) + '</span></div></div>' : '') +
+    (v.id !== 'demo' ? '<button class="btn danger tap" data-act="removeCar">Remove from Garage</button>' : ''));
   if (sel === 'art') segSet('body', v.body);
-  const vn = $('#vname'), vd = $('#vdisp');
-  vn.addEventListener('change', () => { store.set('vname.' + v.vin, vn.value.trim()); renderHome(); });
-  vd.addEventListener('change', () => { const x = parseFloat(vd.value); v.disp = x > 0 && x < 10 ? x : v.disp; saveVeh(v); });
-  if (searching) ensurePhotos(v).then(() => { if ($('#sh-t').textContent === 'Your Vehicle') vehicleSheet(); renderHome(); });
+  const on = (id, f) => { const e = $('#' + id); if (e) e.addEventListener('change', () => { f(e.value.trim()); saveVeh(v); renderHome(); renderGarage(); }); };
+  on('vname', (x) => { v.nick = x; store.set('vname.' + carId(v), x); });
+  on('v-year', (x) => { v.year = parseInt(x, 10) || v.year; });
+  on('v-make', (x) => { v.make = x; }); on('v-model', (x) => { v.model = x; });
+  on('vdisp', (x) => { const d = parseFloat(x); v.disp = d > 0 && d < 10 ? d : v.disp; });
+  on('v-vin', (x) => { const z = x.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (!z || z.length === 17) v.vin = z; });
+  on('v-plate', (x) => { v.plate = x; }); on('v-color', (x) => { v.color = x; }); on('v-tires', (x) => { v.tires = x; }); on('v-oil', (x) => { v.oil = x; });
+  on('v-odo', (x) => { const n = parseInt(String(x).replace(/,/g, ''), 10); if (n > 0) setOdo(v, n, true); renderService(); });
+  if (searching) ensurePhotos(v).then(() => { if ($('#sh-t').textContent === 'Edit Vehicle') vehicleSheet(); renderGarage(); });
 }
 function pickPhoto() {
   let inp = $('#photoin');
@@ -846,9 +873,9 @@ function pickPhoto() {
         c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
         let data = c.toDataURL('image/jpeg', 0.82);
         if (data.length > 1500000) data = c.toDataURL('image/jpeg', 0.6);
-        store.set(photoKey(VEH.vin), data); VEH.useOwn = true; saveVeh(VEH);
+        store.set(photoKey(carId(VEH)), data); VEH.useOwn = true; saveVeh(VEH);
         URL.revokeObjectURL(url); inp.value = '';
-        vehicleSheet(); renderHome(); hud('Photo saved');
+        vehicleSheet(); renderHome(); renderGarage(); hud('Photo saved');
       };
       img.onerror = () => { hud('Couldn’t read that photo', 'i-info'); };
       img.src = url;
@@ -1005,102 +1032,584 @@ function updateMpg() {
   if (svg) svg.innerHTML = arr.length > 1 ? '<path d="' + spath(arr, 360, 120, 0, 40, 6) + '" fill="none" stroke="var(--green)" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' +
     '<text x="352" y="16" text-anchor="end" font-size="11" fill="var(--sec)">40 mpg</text><text x="352" y="114" text-anchor="end" font-size="11" fill="var(--sec)">0</text>' : '';
 }
-function fillSheet(id) {
+// Add or edit a fill-up. `pre` comes from a pump photo: the numbers read off the display, and the picture.
+function fillSheet(id, pre) {
   const x = id ? F.fills.find((f) => f.id === id) : null;
+  pre = pre || {};
   const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
-  const lastOdo = F.fills.reduce((a, f) => Math.max(a, f.odo || 0), 0);
-  openSheet(x ? 'Edit Fill-Up' : 'Add Fill-Up',
+  const lastOdo = F.fills.reduce((a, f) => Math.max(a, f.odo || 0), 0), odo = x ? x.odo : odoNow();
+  const n3 = (v) => (v === null || v === undefined || isNaN(v) ? '' : String(+(+v).toFixed(3)));
+  S.fillPhoto = x ? x.photo || '' : pre.photo || '';
+  const read = !x && pre.read, gotAll = read && pre.gal && pre.ppg && pre.total;
+  openSheet(x ? 'Fill-up' : pre.photo !== undefined ? 'Fill-up' : 'Add Fill-Up',
+    (S.fillPhoto ? '<img class="shot" src="' + S.fillPhoto + '" alt="Pump photo">' : '') +
+    (pre.photo !== undefined && !x ? '<div class="cap" style="margin-top:2px">' + (read ? (gotAll ? 'Read from photo' : 'Check these numbers') : 'Type in the numbers') + '</div>' : '') +
+    '<div class="group">' +
+    '<div class="row"><span class="grow">Gallons</span><input type="number" inputmode="decimal" step="0.001" id="ff-gal" placeholder="12.500" value="' + (x ? x.gal : n3(pre.gal)) + '"></div>' +
+    '<div class="row"><span class="grow">Price per gallon</span><input type="number" inputmode="decimal" step="0.001" id="ff-ppg" placeholder="' + F.price.toFixed(2) + '" value="' + (x ? x.ppg : n3(pre.ppg)) + '"></div>' +
+    '<div class="row"><span class="grow">Total</span><input type="number" inputmode="decimal" step="0.01" id="ff-tot" placeholder="$0.00" value="' + (x && x.total ? x.total : pre.total ? (+pre.total).toFixed(2) : '') + '"></div>' +
+    '<div class="row"><span class="grow">Math check</span><span class="val" id="ff-chk">–</span></div></div>' +
     '<div class="group">' +
     '<div class="row"><span class="grow">Date</span><input type="date" id="ff-date" value="' + (x ? x.date : today) + '"></div>' +
-    '<div class="row"><span class="grow">Gallons</span><input type="number" inputmode="decimal" step="0.001" id="ff-gal" placeholder="12.500" value="' + (x ? x.gal : '') + '"></div>' +
-    '<div class="row"><span class="grow">Price per gallon</span><input type="number" inputmode="decimal" step="0.001" id="ff-ppg" placeholder="' + F.price.toFixed(2) + '" value="' + (x ? x.ppg : '') + '"></div>' +
-    '<div class="row"><span class="grow">Odometer (mi)</span><input type="number" inputmode="numeric" id="ff-odo" placeholder="' + (lastOdo ? 'last ' + lastOdo : 'optional') + '" value="' + (x && x.odo ? x.odo : '') + '"></div>' +
+    '<div class="row"><span class="grow">Odometer (mi)</span><input type="number" inputmode="numeric" id="ff-odo" placeholder="' + (lastOdo ? 'last ' + lastOdo : 'optional') + '" value="' + (odo || '') + '"></div>' +
     '<div class="row"><span class="grow">Filled the tank</span><button class="switch tap' + (!x || x.full ? ' on' : '') + '" id="ff-full" data-act="toggleSwitch" aria-label="Filled the tank"><i></i></button></div>' +
-    '</div><div class="ffsum num" id="ff-total">Total $0.00</div>' +
+    '</div>' +
     '<button class="btn primary tap" data-act="saveFill" data-id="' + (x ? x.id : '') + '">Save</button>' +
     (x ? '<button class="btn danger tap" data-act="deleteFill" data-id="' + x.id + '">Delete Fill-Up</button>' : '') +
-    '<p class="foot">MPG = miles between two full tanks ÷ gallons added. Partial fills are counted toward the next full tank.</p>');
-  const upd = () => { const g = parseFloat($('#ff-gal').value) || 0, p = parseFloat($('#ff-ppg').value) || F.price; $('#ff-total').textContent = 'Total ' + money(g * p); };
-  ['#ff-gal', '#ff-ppg'].forEach((s) => $(s).addEventListener('input', upd)); upd();
+    (pre.photo !== undefined && !read && !NativeTransport.available() ? '<p class="foot">Reading the numbers from the photo works in the iPhone app.</p>' : ''));
+  const upd = () => {
+    const g = parseFloat($('#ff-gal').value) || 0, p = parseFloat($('#ff-ppg').value) || 0, t = parseFloat($('#ff-tot').value) || 0;
+    const ck = $('#ff-chk');
+    if (g && p && t) { const ok = Math.abs(g * p - t) <= 0.03 + t * 0.004; ck.textContent = ok ? 'Adds up' : money(g * p) + ' vs ' + money(t); ck.className = 'val' + (ok ? '' : ' orange'); }
+    else { ck.textContent = '–'; ck.className = 'val'; }
+  };
+  ['#ff-gal', '#ff-ppg', '#ff-tot'].forEach((q) => $(q).addEventListener('input', upd)); upd();
 }
 function saveFill(el) {
-  const gal = parseFloat($('#ff-gal').value), ppg = parseFloat($('#ff-ppg').value) || F.price, odo = parseInt($('#ff-odo').value, 10) || null, date = $('#ff-date').value;
+  let gal = parseFloat($('#ff-gal').value), ppg = parseFloat($('#ff-ppg').value);
+  const tot = parseFloat($('#ff-tot').value) || null, odo = parseInt($('#ff-odo').value, 10) || null, date = $('#ff-date').value;
+  if (!(ppg > 0) && gal > 0 && tot) ppg = tot / gal;
+  if (!(gal > 0) && ppg > 0 && tot) gal = tot / ppg;
+  if (!(ppg > 0)) ppg = F.price;
   if (!(gal > 0) || !(ppg > 0) || !date) { hud('Enter gallons and price', 'i-info'); return; }
   const full = $('#ff-full').classList.contains('on');
   const id = el.dataset.id || ('f' + Date.now());
   const rec = { id, date, gal, ppg, odo, full };
+  if (tot) rec.total = tot;
+  if (S.fillPhoto) rec.photo = S.fillPhoto;
   const i = F.fills.findIndex((f) => f.id === id);
   if (i >= 0) F.fills[i] = rec; else F.fills.push(rec);
+  // photos take room: keep them on the newest 12 fill-ups
+  F.fills.filter((f) => f.photo).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(12).forEach((f) => { delete f.photo; });
   F.price = ppg; store.set('fuel.price', String(ppg));
-  saveFuel(); closeSheet(); renderMpg(); renderTiles(); hud('Fill-up saved', 'i-pump');
+  if (odo) noteOdo(VEH, odo);
+  saveFuel(); closeSheet(); renderMpg(); renderTiles();
+  const m = fillMPGs().mpg[id];
+  hud(m ? m.toFixed(1) + ' mpg this tank' : 'Fill-up saved', 'i-pump');
 }
 function priceSheet() {
   openSheet('Gas Price', '<div class="group"><div class="row"><span class="grow">Price per gallon</span><input type="number" inputmode="decimal" step="0.001" id="gp" value="' + F.price.toFixed(2) + '"></div></div>' +
     '<button class="btn primary tap" data-act="savePrice">Save</button><p class="foot">Used for trip cost estimates. Adding a fill-up updates it automatically.</p>');
 }
 
-// ---------------------------------------------------------------- home
-function renderHome() {
-  const c = $('#carcard'), on = S.mode === 'live' || S.mode === 'demo';
-  const known = VEH || store.get('lastVin', '');
-  if (S.mode === 'off') {
-    c.innerHTML = (known ? '<div class="stage' + (heroPhoto() ? ' photo' : '') + '">' + heroArt('dim') + '</div>' : '') +
-      '<div class="carrow">' + (known ? '' : '<span class="sq" style="background:var(--fill2);color:var(--sec)"><svg class="ic"><use href="#i-bt"/></svg></span>') +
-      '<div class="grow"><b>' + (VEH ? esc(vehTitle(VEH)) : 'Not connected') + '</b><span class="s">' + (VEH ? 'Not connected · ' : '') + 'Plug in the adapter and turn the key on</span></div></div>' +
-      '<button class="btn primary tap" data-act="connect">Connect Adapter</button><button class="btn tap" data-act="demo" style="height:44px">Try Demo</button>';
-  } else if (S.mode === 'connecting') {
-    c.innerHTML = (known ? '<div class="stage' + (heroPhoto() ? ' photo' : '') + '">' + heroArt('dim') + '</div>' : '') +
-      '<div class="carrow"><div class="spin"></div><div class="grow"><b>Connecting</b><span class="s">' + esc(S.status) + '</span></div></div>' +
-      '<button class="btn tap" data-act="cancelConnect" style="height:44px">Cancel</button>';
-  } else {
-    const photo = heroPhoto();
-    c.innerHTML = '<button class="hero tap" data-act="vehicle" aria-label="Vehicle details">' +
-      '<div class="stage' + (photo ? ' photo' : '') + '">' + heroArt(S.arrive ? 'on arrive' : 'on') + '</div>' +
-      '<div class="carrow"><div class="grow"><b>' + esc(vehicleName()) + (S.mode === 'demo' ? ' <span class="demo">DEMO</span>' : '') + '</b><span class="s">' +
-      esc((VEH && vehSub(VEH)) || B.protoDesc || 'Connected') + '</span></div>' +
-      '<div class="vpill num"><span class="dot"></span><span id="h-volt">' + (D.volt ? D.volt.toFixed(1) + ' V' : '—') + '</span></div></div></button>' +
-      '<div class="mini num"><div><b id="h-rpm">—</b><span>RPM</span></div><div><b id="h-spd">—</b><span id="h-spdu">' + unit('speed').toUpperCase() + '</span></div><div><b id="h-cool">—</b><span>COOLANT</span></div></div>';
+// ---------------------------------------------------------------- garage: your cars
+// The Garage is the first screen. Each car keeps its own data (keyed by car id: the VIN for cars the adapter
+// found, 'car-...' for ones added by hand). Picking a car opens its Home; connecting opens the car it found.
+const G = { shown: false, before: null };
+const garageIds = () => { try { return JSON.parse(store.get('garage', '[]')) || []; } catch (e) { return []; } };
+const garageSave = (ids) => store.set('garage', JSON.stringify(ids.filter((x, i) => x && ids.indexOf(x) === i)));
+function garageCars() { return garageIds().map((id) => (VEH && carId(VEH) === id ? VEH : loadVeh(id))).filter(Boolean); }
+// The car that owns this VIN: a car already in the garage, else a car you added by hand that has no VIN yet
+// (the one you have open), else a new car.
+function garageClaim(vin) {
+  const ids = garageIds();
+  const have = ids.find((id) => { const v = loadVeh(id); return v && v.vin === vin; });
+  if (have) return have;
+  if (VEH && VEH.id !== 'demo' && !VEH.vin && ids.includes(carId(VEH))) { VEH.vin = vin; saveVeh(VEH); return carId(VEH); }
+  garageSave(ids.concat(vin));
+  return vin;
+}
+function useCar(id, keepData) {
+  S.car = id; store.set('car', id);
+  if (!keepData) { VEH = loadVeh(id); loadFuel(id); hlLoad(id); }
+}
+function showGarage(instant) {
+  const g = $('#garage'); G.shown = true;
+  if (instant) g.classList.add('notrans');
+  g.classList.add('on'); document.body.classList.add('garageon');
+  if (instant) { void g.offsetWidth; g.classList.remove('notrans'); }
+  renderGarage();
+}
+function hideGarage() {
+  G.shown = false; $('#garage').classList.remove('on'); document.body.classList.remove('garageon');
+  goHome(); renderHome();
+}
+function openCar(id) {
+  const go = () => { if (id !== S.car || !VEH) useCar(id); hideGarage(); };
+  if (S.mode === 'live' && VEH && carId(VEH) !== id) {
+    alertBox({ title: 'Disconnect from ' + carNick(VEH) + '?', msg: 'The adapter is reading ' + carNick(VEH) + '. Disconnect to open ' + carNick(loadVeh(id)) + '.', ok: 'Disconnect', onOk: () => { disconnect(); go(); } });
+    return;
   }
-  $$('.tile').forEach((t) => { t.style.opacity = on ? '' : '.55'; });
-  renderTiles();
+  if (S.mode === 'demo') disconnect();
+  go();
+}
+function carStats(v) {
+  const id = carId(v), mine = VEH && carId(VEH) === id;
+  const fills = mine ? F.fills : (() => { try { return JSON.parse(store.get('fuel.fills.' + id, '[]')) || []; } catch (e) { return []; } })();
+  const tank = fillMPGsOf(fills), codes = mine && S.codes && isOnM() ? S.codes.stored.length + S.codes.pending.length : v.lastCodes ? v.lastCodes.list.length : null;
+  const due = svcStatus(v).filter((x) => x.state === 'over' || x.state === 'soon')[0] || null;
+  return { odo: odoNow(v), tank, codes, due };
+}
+function renderGarage() {
+  const el = $('#garagebody'); if (!el || !G.shown) return;
+  const cars = garageCars();
+  let h = '<div class="hhead"><button class="iconbtn tap" data-act="settings" aria-label="Settings" style="margin:0"><svg class="ic"><use href="#i-gear"/></svg></button><span class="grow"></span>' +
+    '<button class="iconbtn tap" data-act="addCar" aria-label="Add vehicle" style="margin:0"><svg class="ic"><use href="#i-plus"/></svg></button></div>' +
+    '<div class="htitle"><h1>Garage</h1></div>';
+  if (!cars.length) {
+    h += '<div class="firstrun"><svg class="ic"><use href="#i-truck"/></svg><b>No vehicles yet</b><span>Plug in the adapter and turn the key.</span>' +
+      (S.mode === 'connecting' ? '<div class="loading" style="padding:16px 0 0"><div class="spin"></div>' + esc(S.status) + '</div>' : '<button class="btn primary tap" data-act="connect">Connect adapter</button>') +
+      '<button class="btn link tap" data-act="addCar">Add by hand</button><button class="btn link tap" data-act="demo">Try demo</button>' +
+      (S.noBt ? '<span style="font-size:13px">Connecting needs the iPhone app or the Bluefy browser.</span>' : '') + '</div>';
+  }
+  cars.forEach((v) => {
+    const st = carStats(v), id = carId(v), live = isOnM() && S.mode === 'live' && VEH && carId(VEH) === id;
+    const ad = live ? (B && B.adapterName) || 'Connected' : S.mode === 'connecting' && S.car === id ? 'Connecting' : 'Parked';
+    h += '<button class="carcardg tap" data-act="openCar" data-id="' + esc(id) + '" aria-label="Open ' + esc(carNick(v)) + '">' +
+      '<div class="gph' + (heroPhoto(v) ? ' photo' : '') + '">' + heroArt('', v) + '</div><div class="gb">' +
+      '<div class="gt"><strong>' + esc(carNick(v)) + '</strong><span><i class="dot" style="background:' + (live ? 'var(--green)' : S.mode === 'connecting' && S.car === id ? 'var(--orange)' : 'var(--sec)') + '"></i>' + esc(ad) + '</span></div>' +
+      '<span class="gf">' + esc(carFull(v) || 'Add details') + '</span>' +
+      '<div class="gs num"><span><b>' + (st.odo !== null ? nf(st.odo) : '–') + '</b><span>Miles</span></span><span><b>' + (st.tank ? st.tank.toFixed(1) : '–') + '</b><span>Tank mpg</span></span>' +
+      '<span' + (st.codes ? ' class="orange"' : '') + '><b>' + (st.codes === null ? '–' : st.codes) + '</b><span>Codes</span></span></div>' +
+      (st.due ? '<div class="gd"><svg class="ic"><use href="#i-warn"/></svg><span class="grow">' + esc(st.due.n) + '</span><span class="v">' + esc(st.due.label) + '</span></div>' : '') +
+      '</div></button>';
+  });
+  if (cars.length) {
+    h += '<div class="group" style="margin-top:12px"><div class="row"><span class="grow">Open connected car on launch</span><button class="switch tap' + (store.get('autoOpen', '1') === '1' ? ' on' : '') + '" data-act="autoOpen" aria-label="Open connected car on launch"><i></i></button></div></div>';
+    if (S.mode === 'off') h += '<button class="btn tap" data-act="connect" style="flex-shrink:0">Connect adapter</button>';
+  }
+  el.innerHTML = h;
+}
+function addCarSheet() {
+  openSheet('Add Vehicle', '<div class="group"><button class="row tap act" data-act="connect"><span class="grow">Read from the adapter</span><span class="val">Plug in, key on</span></button></div>' +
+    '<div class="cap">Or enter it</div><div class="group">' +
+    '<div class="row"><span class="grow">VIN</span><input type="text" id="ac-vin" placeholder="17 characters" autocapitalize="characters" spellcheck="false" maxlength="17" aria-label="VIN"></div>' +
+    '<div class="row"><span class="grow">Year</span><input type="number" inputmode="numeric" id="ac-year" placeholder="2003" aria-label="Year"></div>' +
+    '<div class="row"><span class="grow">Make</span><input type="text" id="ac-make" placeholder="Mitsubishi" aria-label="Make"></div>' +
+    '<div class="row"><span class="grow">Model</span><input type="text" id="ac-model" placeholder="Montero" aria-label="Model"></div>' +
+    '<div class="row"><span class="grow">Odometer</span><input type="number" inputmode="numeric" id="ac-odo" placeholder="miles" aria-label="Odometer in miles"></div></div>' +
+    '<button class="btn primary tap" data-act="saveCar">Add to Garage</button>');
+}
+async function saveCarSheet() {
+  const vin = ($('#ac-vin').value || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const year = parseInt($('#ac-year').value, 10) || '', make = $('#ac-make').value.trim(), model = $('#ac-model').value.trim(), odo = parseInt($('#ac-odo').value, 10);
+  if (vin && vin.length !== 17) { hud('A VIN has 17 characters', 'i-info'); return; }
+  if (!vin && !make && !model) { hud('Enter a VIN or the make and model', 'i-info'); return; }
+  const ids = garageIds();
+  if (vin && ids.some((id) => { const v = loadVeh(id); return v && v.vin === vin; })) { hud('Already in your garage', 'i-info'); return; }
+  const id = vin || 'car-' + Date.now().toString(36);
+  let v = basicVeh(vin, id);
+  if (year) v.year = year; if (make) v.make = make; if (model) v.model = model;
+  if (/montero|pajero|4runner|explorer|tahoe|suburban|wrangler|cherokee|blazer|bronco|land cruiser|sequoia|pathfinder|durango|expedition/i.test(model)) v.body = 'suv';
+  if (odo > 0) v.odo = { base: odo, at: Date.now(), added: 0, ts: 0, tm: 0 };
+  saveVeh(v); garageSave(ids.concat(id));
+  closeSheet(); hud('Added to Garage', 'i-check'); renderGarage();
+  if (vin) { const x = await lookupVehicle(vin, id); if (x) { if (year) x.year = year; if (make) x.make = make; if (model) x.model = model; saveVeh(x); renderGarage(); } }
+}
+function removeCar() {
+  if (!VEH) return;
+  const id = carId(VEH);
+  alertBox({ title: 'Remove ' + carNick(VEH) + '?', msg: 'Its trips, fill-ups and service history stay saved on this phone and come back if you add it again.', ok: 'Remove', dest: true,
+    onOk: () => { if (S.mode !== 'off') disconnect(); garageSave(garageIds().filter((x) => x !== id)); closeSheet(); VEH = null; S.car = null; store.set('car', ''); showGarage(); } });
+}
+
+// ---------------------------------------------------------------- odometer
+// The truck doesn't report its odometer over OBD-II (2007 Tacoma), so: the last number you entered (vehicle,
+// fill-up or service) plus the miles the app has counted on drives since. Kept per car in v.odo.
+const nf = (x) => Math.round(x).toLocaleString('en-US');
+function odoNow(v) { v = v === undefined ? VEH : v; return v && v.odo ? Math.round(v.odo.base + (v.odo.added || 0)) : null; }
+function setOdo(v, miles, quiet) {
+  if (!v || !(miles > 0)) return;
+  const t = VEH && carId(VEH) === carId(v) ? F.trip : null;
+  v.odo = { base: miles, at: Date.now(), added: 0, ts: t ? t.start : 0, tm: t ? (t.miles || 0) + (t.away || 0) : 0 };
+  saveVeh(v);
+  if (!quiet) { renderHome(); renderService(); }
+}
+// A newer reading you typed in (fill-up, service) resets the counted part.
+function noteOdo(v, miles) { if (v && miles > 0 && (odoNow(v) === null || miles >= odoNow(v) - 50)) setOdo(v, miles, true); }
+let odoSaved = 0;
+function odoTick() {
+  const v = VEH, t = F.trip;
+  if (!v || !v.odo || !t || v.id === 'demo' || S.mode === 'demo') return;
+  const o = v.odo, m = (t.miles || 0) + (t.away || 0);
+  if (o.ts === t.start) { if (m > o.tm) { o.added += m - o.tm; o.tm = m; } else if (m < o.tm) o.tm = m; }
+  else { o.ts = t.start; o.added += m; o.tm = m; }
+  if (Date.now() - odoSaved > 15000) { odoSaved = Date.now(); saveVeh(v); }
+}
+// Miles per day lately (from trips), to guess when service comes due.
+function milesPerDay() {
+  const since = Date.now() - 45 * 864e5, list = F.trips.concat(F.trip ? [F.trip] : []).filter((t) => t.start >= since);
+  const mi = list.reduce((a, t) => a + (t.miles || 0), 0);
+  if (mi < 20 || !list.length) return null;
+  const days = Math.max(7, (Date.now() - Math.min.apply(null, list.map((t) => t.start))) / 864e5);
+  return mi / days;
+}
+
+// ---------------------------------------------------------------- service
+// Items with an interval (miles and/or months), when they were last done, and a log of visits. The intervals
+// below are general starting points, not your maker's schedule: each one can be changed.
+const SVC_DEFAULTS = [
+  { id: 'oil', n: 'Oil and filter', mi: 5000, mo: 6, oil: true },
+  { id: 'rotate', n: 'Tire rotation', mi: 5000 },
+  { id: 'air', n: 'Engine air filter', mi: 15000, mo: 24 },
+  { id: 'cabin', n: 'Cabin air filter', mi: 15000, mo: 12 },
+  { id: 'brakefluid', n: 'Brake fluid', mo: 36 },
+  { id: 'plugs', n: 'Spark plugs', mi: 60000 },
+  { id: 'coolant', n: 'Coolant', mi: 100000, mo: 120 },
+  { id: 'wipers', n: 'Wiper blades', mo: 12 },
+];
+const IDLE_MI_PER_HR = 25;   // an hour of idling wears oil about like 25 miles of driving
+const svcKey = (v) => 'svc.' + carId(v);
+function svcLoad(v) {
+  if (!v) return { items: [], log: [] };
+  if (v === VEH && S.svc && S.svc.car === carId(v)) return S.svc;
+  let d = null; try { d = JSON.parse(store.get(svcKey(v), 'null')); } catch (e) { d = null; }
+  if (!d) d = { items: SVC_DEFAULTS.map((x) => Object.assign({}, x)), log: [] };
+  d.car = carId(v);
+  if (v === VEH) S.svc = d;
+  return d;
+}
+function svcSave() { if (S.svc && VEH && VEH.id !== 'demo') store.set(svcKey(VEH), JSON.stringify(S.svc)); }
+const addMonths = (t, m) => { const d = new Date(t); d.setMonth(d.getMonth() + m); return d.getTime(); };
+const monYr = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+const shortDate = (t) => new Date(t).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+function idleSince(at) {
+  return F.trips.concat(F.trip ? [F.trip] : []).filter((t) => t.start >= at).reduce((a, t) => a + (t.idle || 0), 0) / 3600;
+}
+// Where each item stands: state over | soon | ok | unset, plus a short label for the list.
+function svcItemState(it, v) {
+  const odo = odoNow(v), mine = v === VEH;
+  const r = { it, id: it.id, n: it.n, state: 'unset', label: 'Set up', left: null, life: null, days: null, idleH: 0, idleMi: 0, driven: null };
+  if (!it.lastOdo && !it.lastAt) return r;
+  if (it.mi && it.lastOdo && odo !== null) {
+    r.driven = Math.max(0, odo - it.lastOdo);
+    if (it.oil && mine && it.lastAt) { r.idleH = idleSince(it.lastAt); r.idleMi = r.idleH * IDLE_MI_PER_HR; }
+    r.left = it.mi - r.driven - r.idleMi;
+    r.life = Math.max(0, r.left / it.mi);
+  }
+  if (it.mo && it.lastAt) {
+    const due = addMonths(it.lastAt, it.mo);
+    r.days = Math.round((due - Date.now()) / 864e5); r.dueAt = due;
+    const f = Math.max(0, (due - Date.now()) / (due - it.lastAt));
+    r.life = r.life === null ? f : Math.min(r.life, f);
+  }
+  const overMi = r.left !== null && r.left < 0, overD = r.days !== null && r.days < 0;
+  if (overMi || overD) { r.state = 'over'; r.label = overMi ? nf(-r.left) + ' mi over' : -r.days + ' days over'; return r; }
+  const soonMi = r.left !== null && r.left < 500, soonD = r.days !== null && r.days < 30;
+  r.state = soonMi || soonD ? 'soon' : 'ok';
+  const pace = mine ? milesPerDay() : null, byMiDays = r.left !== null && pace ? r.left / pace : null;
+  if (r.left !== null && (r.days === null || (byMiDays !== null && byMiDays < r.days))) r.label = nf(r.left) + ' mi';
+  else if (r.days !== null) r.label = r.days < 60 ? r.days + ' days' : monYr(r.dueAt);
+  else r.label = nf(r.left) + ' mi';
+  if (byMiDays !== null || r.days !== null) r.expect = Date.now() + 864e5 * Math.min(byMiDays === null ? Infinity : byMiDays, r.days === null ? Infinity : r.days);
+  return r;
+}
+const SVC_RANK = { over: 0, soon: 1, ok: 2, unset: 3 };
+function svcStatus(v) {
+  v = v === undefined ? VEH : v;
+  if (!v) return [];
+  return svcLoad(v).items.map((it) => svcItemState(it, v)).sort((a, b) => SVC_RANK[a.state] - SVC_RANK[b.state] || (a.left === null ? 1e9 : a.left) - (b.left === null ? 1e9 : b.left));
+}
+function renderService() {
+  const el = $('#servicebody'); if (!el) return;
+  let h = '<div class="hhead"><span class="grow"></span>' + connLink() + '</div><div class="htitle"><h1>Service</h1></div>';
+  if (!VEH) { el.innerHTML = h + '<div class="firstrun"><svg class="ic"><use href="#i-wrench"/></svg><b>No vehicle open</b><span>Pick one in the Garage.</span><button class="btn primary tap" data-act="garage">Open Garage</button></div>'; return; }
+  const d = svcLoad(VEH), st = svcStatus(VEH), oil = st.find((x) => x.id === 'oil'), over = st.filter((x) => x.state === 'over').length, soon = st.filter((x) => x.state === 'soon').length;
+  h += '<div class="bign"><button class="tap" data-act="openSvc" data-id="oil"><b class="num">' + (oil && oil.life !== null ? Math.round(oil.life * 100) + '%' : '–') + '</b><span>Oil life</span></button>' +
+    '<button class="tap' + (over ? ' orange' : '') + '" data-act="openSvc" data-id="' + esc((st[0] || {}).id || 'oil') + '"><b class="num">' + (over || soon) + '</b><span>' + (over || !soon ? 'Overdue' : 'Due soon') + '</span></button></div>' +
+    '<button class="btn primary tap" data-act="logService" style="flex-shrink:0"><svg class="ic"><use href="#i-plus"/></svg>Log service</button>';
+  h += '<div class="cap">Coming up</div><div class="group">' + st.map((x) => '<button class="row tap" data-act="openSvc" data-id="' + esc(x.id) + '"><span class="grow">' + esc(x.n) + '</span><span class="val num' +
+    (x.state === 'over' ? ' orange' : x.state === 'soon' ? ' amber' : '') + '">' + esc(x.label) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') +
+    '<button class="row tap act" data-act="addSvc"><span class="grow">Add service item</span></button></div>';
+  const codes = repairCodes();
+  if (codes.length) h += '<div class="cap">Repairs to check</div><div class="group">' + codes.map((c) => '<button class="row tap" data-act="openCode" data-code="' + esc(c) + '"><span class="grow">' + esc(repairName(c)) + '</span><span class="val">' + esc(c) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') + '</div>';
+  const log = d.log.slice().sort((a, b) => (a.date < b.date ? 1 : -1)), yr = String(new Date().getFullYear());
+  const spent = d.log.filter((x) => (x.date || '').startsWith(yr)).reduce((a, x) => a + (x.cost || 0), 0);
+  h += '<div class="cap">History</div><div class="group">' + (log.length ? log.slice(0, 3).map(logRow).join('') : '<div class="row"><span class="grow" style="color:var(--sec)">Nothing logged yet</span></div>') +
+    '<div class="row"><span class="grow">Spent in ' + yr + '</span><span class="val num">' + money(spent) + '</span></div>' +
+    (log.length > 3 ? '<button class="row tap act" data-act="svcHistory"><span class="grow">All history</span><span class="val">' + log.length + '</span></button>' : '') + '</div>';
+  const pace = milesPerDay();
+  h += '<div class="cap">Odometer</div><div class="group"><button class="row tap" data-act="vehicle"><span class="grow">Odometer</span><span class="val num">' + (odoNow() !== null ? nf(odoNow()) + ' mi' : 'Add') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
+    (pace ? '<div class="row"><span class="grow">Average month</span><span class="val num">' + nf(pace * 30.4) + ' mi</span></div>' : '') + '</div>';
+  el.innerHTML = h;
+}
+const logRow = (x) => '<button class="row tap" data-act="logService" data-log="' + esc(x.id) + '"><span class="grow">' + esc(shortDate(x.date + 'T12:00:00') + ', ' + logJobs(x).toLowerCase()) + '</span><span class="val num">' + (x.cost ? money(x.cost) : '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
+function logJobs(x) {
+  const names = (x.jobs || []).map((j) => { const it = (S.svc || { items: [] }).items.find((i) => i.id === j); return it ? it.n : j; });
+  if (x.other) names.push(x.other);
+  const s = names.join(', ');
+  return s.length > 34 ? s.slice(0, 32) + '…' : s || 'Service';
+}
+// Codes turn into the repair to check first (from the common causes list).
+function repairCodes() {
+  const list = S.codes && isOnM() ? S.codes.stored.concat(S.codes.pending) : VEH && VEH.lastCodes ? VEH.lastCodes.list : [];
+  return list.filter((c, i) => list.indexOf(c) === i).slice(0, 6);
+}
+const REPAIR = { P0441: 'Purge valve and EVAP hoses', P0455: 'Gas cap and EVAP hoses', P0442: 'Gas cap seal', P0456: 'Gas cap seal', P0504: 'Brake light switch',
+  P0171: 'Vacuum leak or dirty MAF', P0174: 'Vacuum leak or dirty MAF', P0420: 'Catalytic converter', P0430: 'Catalytic converter', P0128: 'Thermostat', P0300: 'Spark plugs and coils' };
+for (let c = 1; c <= 8; c++) REPAIR['P030' + c] = 'Plug and coil, cylinder ' + c;
+function repairName(c) {
+  const k = c.split('-')[0];
+  if (REPAIR[k]) return REPAIR[k];
+  const z = CAUSES[k];
+  return z ? z[0].replace(/\s*\(.*\)$/, '') : dtcShort(c);
+}
+function svcSheet(id) {
+  const d = svcLoad(VEH), it = d.items.find((x) => x.id === id); if (!it) return;
+  const r = svcItemState(it, VEH), dIn = (t) => (t ? new Date(t - new Date(t).getTimezoneOffset() * 60000).toISOString().slice(0, 10) : '');
+  let h = '<div class="bign"><span><b class="num' + '">' + (r.left !== null ? nf(Math.max(0, r.left)) : r.days !== null ? Math.max(0, r.days) : '–') + '</b><span>' + (r.left !== null ? 'Miles left' : 'Days left') + '</span></span>' +
+    '<span' + (r.state === 'over' ? ' class="orange"' : '') + '><b class="num">' + (r.life !== null ? Math.round(r.life * 100) + '%' : '–') + '</b><span>' + (it.oil ? 'Oil life' : 'Left') + '</span></span></div>';
+  if (r.state !== 'unset') {
+    const rows = [];
+    if (r.driven !== null) rows.push(['Driven', nf(r.driven) + ' mi']);
+    if (it.oil && r.idleH > 0.05) rows.push(['Idling, ' + r.idleH.toFixed(r.idleH < 10 ? 1 : 0) + ' h', '+' + nf(r.idleMi) + ' mi']);
+    if (it.oil && it.lastAt) { const sh = F.trips.filter((t) => t.start >= it.lastAt && t.miles > 0.2 && t.miles < 5).length; if (sh) rows.push(['Short trips', String(sh)]); }
+    if (r.state === 'over') rows.push(['Status', r.label]);
+    else if (r.expect) rows.push(['Expected', 'Around ' + shortDate(r.expect)]);
+    if (rows.length) h += '<div class="cap">Since ' + (it.lastAt ? shortDate(it.lastAt) : 'last time') + '</div><div class="group">' + rows.map((x) => '<div class="row"><span class="grow">' + esc(x[0]) + '</span><span class="val num">' + esc(x[1]) + '</span></div>').join('') + '</div>';
+  }
+  h += '<div class="cap">Schedule</div><div class="group">' +
+    '<div class="row"><span class="grow">Every (miles)</span><input type="number" inputmode="numeric" id="si-mi" value="' + (it.mi || '') + '" placeholder="none" aria-label="Every how many miles"></div>' +
+    '<div class="row"><span class="grow">Or every (months)</span><input type="number" inputmode="numeric" id="si-mo" value="' + (it.mo || '') + '" placeholder="none" aria-label="Every how many months"></div></div>' +
+    '<div class="cap">Last done</div><div class="group">' +
+    '<div class="row"><span class="grow">Date</span><input type="date" id="si-at" value="' + dIn(it.lastAt) + '" aria-label="Last done date"></div>' +
+    '<div class="row"><span class="grow">Odometer</span><input type="number" inputmode="numeric" id="si-odo" value="' + (it.lastOdo || '') + '" placeholder="miles" aria-label="Odometer when last done"></div></div>';
+  const hist = d.log.filter((x) => (x.jobs || []).includes(id)).sort((a, b) => (a.date < b.date ? 1 : -1));
+  if (hist.length) h += '<div class="cap">History</div><div class="group">' + hist.slice(0, 6).map((x) => '<button class="row tap" data-act="logService" data-log="' + esc(x.id) + '"><span class="grow">' + esc(new Date(x.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })) + '</span><span class="val num">' + (x.odo ? nf(x.odo) + ' mi' : '') + '</span></button>').join('') + '</div>';
+  h += '<button class="btn primary tap" data-act="logService" data-pre="' + esc(id) + '">Log ' + esc(it.n.toLowerCase()) + '</button>' +
+    '<button class="btn danger tap" data-act="delSvc" data-id="' + esc(id) + '">Remove item</button>' +
+    '<p class="foot">Starting intervals are general. Set yours from the owner’s manual.</p>';
+  openSheet(it.n, h);
+  const save = () => {
+    it.mi = parseInt($('#si-mi').value, 10) || null; it.mo = parseInt($('#si-mo').value, 10) || null;
+    const at = $('#si-at').value; it.lastAt = at ? new Date(at + 'T12:00:00').getTime() : null;
+    it.lastOdo = parseInt($('#si-odo').value, 10) || null;
+    svcSave(); renderService(); renderHome();
+  };
+  ['#si-mi', '#si-mo', '#si-at', '#si-odo'].forEach((s) => $(s).addEventListener('change', save));
+}
+function addSvcSheet() {
+  openSheet('Add Service Item', '<div class="group"><div class="row"><span class="grow">Name</span><input type="text" id="as-n" placeholder="Transmission fluid" aria-label="Name"></div>' +
+    '<div class="row"><span class="grow">Every (miles)</span><input type="number" inputmode="numeric" id="as-mi" placeholder="30000" aria-label="Every how many miles"></div>' +
+    '<div class="row"><span class="grow">Or every (months)</span><input type="number" inputmode="numeric" id="as-mo" placeholder="optional" aria-label="Every how many months"></div></div>' +
+    '<button class="btn primary tap" data-act="saveSvcItem">Add</button>');
+}
+// Log a visit: several jobs at once, one cost, an optional receipt photo.
+function logSheet(logId, pre, prefill) {
+  const d = svcLoad(VEH), x = logId ? d.log.find((l) => l.id === logId) : null;
+  const today = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const jobs = x ? x.jobs || [] : pre ? [pre] : [];
+  S.logDraft = { id: x ? x.id : '', jobs: jobs.slice(), photo: x ? x.photo || '' : (prefill && prefill.photo) || '' };
+  const odo = x ? x.odo : odoNow();
+  openSheet(x ? 'Service Visit' : 'Log Service',
+    '<button class="row tap act group" data-act="scanReceipt" style="border-radius:12px"><svg class="ic li" style="color:var(--blueT)"><use href="#i-camera"/></svg><span class="grow">' + (NativeTransport.available() ? 'Scan receipt' : 'Add receipt photo') + '</span></button>' +
+    '<div class="group"><div class="row"><span class="grow">Date</span><input type="date" id="ls-date" value="' + (x ? x.date : today) + '"></div>' +
+    '<div class="row"><span class="grow">Odometer</span><input type="number" inputmode="numeric" id="ls-odo" value="' + (odo || '') + '" placeholder="miles" aria-label="Odometer"></div></div>' +
+    (!x && odo ? '<p class="foot" style="margin-top:-6px">From your last entry plus drives the app counted</p>' : '') +
+    '<div class="cap">Work done</div><div class="group" role="group" aria-label="Work done" id="ls-jobs">' + d.items.map((it) => {
+      const on = jobs.includes(it.id);
+      return '<button class="row tap" data-act="logJob" data-id="' + esc(it.id) + '" aria-pressed="' + on + '"><span class="chk' + (on ? ' on' : '') + '">' + (on ? '<svg class="ic"><use href="#i-check"/></svg>' : '') + '</span><span class="grow">' + esc(it.n) + '</span></button>';
+    }).join('') + '<div class="row"><span class="grow">Other</span><input type="text" id="ls-other" value="' + esc(x ? x.other || '' : '') + '" placeholder="Brake pads, battery…" aria-label="Other work"></div></div>' +
+    '<div class="cap">Cost</div><div class="group"><div class="row"><span class="grow">Total</span><input type="number" inputmode="decimal" step="0.01" id="ls-cost" value="' + (x && x.cost ? x.cost : prefill && prefill.total ? prefill.total : '') + '" placeholder="$0.00" aria-label="Total cost"></div>' +
+    '<div class="row"><span class="grow">Done by</span><input type="text" id="ls-by" value="' + esc(x ? x.by || '' : '') + '" placeholder="Me" aria-label="Done by"></div>' +
+    '<div class="row"><span class="grow">Notes</span><input type="text" id="ls-notes" value="' + esc(x ? x.notes || '' : '') + '" placeholder="optional" aria-label="Notes"></div></div>' +
+    (S.logDraft.photo ? '<img class="shot" id="ls-photo" src="' + S.logDraft.photo + '" alt="Receipt">' : '') +
+    '<button class="btn primary tap" data-act="saveLog">Save</button>' +
+    (x ? '<button class="btn danger tap" data-act="delLog" data-id="' + esc(x.id) + '">Delete Visit</button>' : ''));
+}
+function saveLogSheet() {
+  const d = svcLoad(VEH), dr = S.logDraft || { jobs: [] };
+  const date = $('#ls-date').value, odo = parseInt($('#ls-odo').value, 10) || null, other = $('#ls-other').value.trim();
+  if (!date) { hud('Pick a date', 'i-info'); return; }
+  if (!dr.jobs.length && !other) { hud('Pick the work done', 'i-info'); return; }
+  const rec = { id: dr.id || 'v' + Date.now().toString(36), date, odo, jobs: dr.jobs.slice(), other, cost: parseFloat($('#ls-cost').value) || 0,
+    by: $('#ls-by').value.trim(), notes: $('#ls-notes').value.trim(), photo: dr.photo || '' };
+  const i = d.log.findIndex((l) => l.id === rec.id);
+  if (i >= 0) d.log[i] = rec; else d.log.push(rec);
+  const at = new Date(date + 'T12:00:00').getTime();
+  rec.jobs.forEach((j) => { const it = d.items.find((x) => x.id === j); if (it && (!it.lastAt || at >= it.lastAt)) { it.lastAt = at; if (odo) it.lastOdo = odo; } });
+  if (odo) noteOdo(VEH, odo);
+  svcSave(); closeSheet(); renderService(); renderHome(); hud('Service saved', 'i-check');
+}
+
+// ---------------------------------------------------------------- photos: pump display, receipts
+// In the iPhone app the camera picture is read on the phone (Apple's text recognition, offline, free) and the
+// numbers come back here. In Bluefy the photo is kept with the entry and you type the numbers.
+const OCR = { seq: 0, wait: {} };
+window.__nativeOcr = (id, json) => { const f = OCR.wait[id]; if (!f) return; delete OCR.wait[id]; let j = null; try { j = typeof json === 'string' ? JSON.parse(json) : json; } catch (e) { j = null; } f(j); };
+function takePhoto(kind) {
+  if (NativeTransport.available()) {
+    return new Promise((res) => {
+      const id = 'o' + (++OCR.seq);
+      OCR.wait[id] = res;
+      try { nativePost({ op: 'ocr', id, kind }); } catch (e) { delete OCR.wait[id]; res(null); }
+    });
+  }
+  return new Promise((res) => {
+    let inp = $('#ocrin');
+    if (!inp) { inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.setAttribute('capture', 'environment'); inp.id = 'ocrin'; inp.style.display = 'none'; document.body.appendChild(inp); }
+    inp.onchange = () => {
+      const f = inp.files && inp.files[0]; inp.value = '';
+      if (!f) { res(null); return; }
+      const img = new Image(), url = URL.createObjectURL(f);
+      img.onload = () => { const k = Math.min(1, 480 / Math.max(img.width, img.height)), c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); res({ lines: [], image: c.toDataURL('image/jpeg', 0.7) }); };
+      img.onerror = () => res(null);
+      img.src = url;
+    };
+    inp.click();
+  });
+}
+// Numbers on a pump display: total ($), gallons (3 decimals), price per gallon. Labels win when the camera read
+// them; otherwise we look for the three numbers where gallons x price = total.
+function parsePump(lines) {
+  const nums = [];
+  (lines || []).forEach((l, li) => {
+    const t = String(l.t || l.text || '').toUpperCase();
+    const re = /(\$\s*)?(\d{1,4}[.,]\d{1,3})(?:\s*(\d)\s*\/\s*10)?/g; let m;
+    while ((m = re.exec(t))) {
+      let x = parseFloat(m[2].replace(',', '.')); if (m[3]) x += +m[3] / 1000;
+      const dec = (m[2].split(/[.,]/)[1] || '').length + (m[3] ? 1 : 0);
+      nums.push({ v: x, dec, dollar: !!m[1], li, y: l.y || li, text: t });
+    }
+  });
+  const near = (n, re) => re.test(n.text) || (lines || []).some((l, i) => i !== n.li && Math.abs((l.y || i) - n.y) < 0.12 && (l.y || i) <= n.y && re.test(String(l.t || l.text || '').toUpperCase()) && !/\d[.,]\d/.test(String(l.t || l.text || '')));
+  const lab = { total: /SALE|TOTAL|AMOUNT|\$/, gal: /GAL|VOLUME/, ppg: /PRICE|PER|PPG|\/G/ };
+  let best = null;
+  for (const t of nums) for (const g of nums) for (const p of nums) {
+    if (t === g || t === p || g === p) continue;
+    if (!(g.v > 0.5 && g.v < 80 && p.v > 0.8 && p.v < 12 && t.v > 1 && t.v < 400)) continue;
+    const diff = Math.abs(g.v * p.v - t.v);
+    if (diff > 0.03 + t.v * 0.004) continue;
+    const score = (near(t, lab.total) ? 3 : 0) + (near(g, lab.gal) ? 3 : 0) + (near(p, lab.ppg) ? 3 : 0) + (g.dec === 3 ? 1 : 0) + (t.dec === 2 ? 1 : 0) - diff * 10;
+    if (!best || score > best.score) best = { score, gal: g.v, ppg: p.v, total: t.v };
+  }
+  if (best) return Object.assign(best, { ok: true });
+  // no three numbers that add up: take what the labels say
+  const pick = (re, f) => { const n = nums.find((x) => near(x, re) && f(x.v)); return n ? n.v : null; };
+  return { ok: false, total: pick(lab.total, (v) => v > 1 && v < 400), gal: pick(lab.gal, (v) => v > 0.5 && v < 80), ppg: pick(lab.ppg, (v) => v > 0.8 && v < 12) };
+}
+function parseReceiptTotal(lines) {
+  let best = null;
+  (lines || []).forEach((l, i) => {
+    const t = String(l.t || l.text || '').toUpperCase(), m = t.match(/(\d{1,5}[.,]\d{2})\s*$/) || t.match(/\$\s*(\d{1,5}[.,]\d{2})/);
+    if (!m) return;
+    const v = parseFloat(m[1].replace(',', '.')), w = /TOTAL|AMOUNT DUE|BALANCE|GRAND/.test(t) && !/SUB/.test(t) ? 2 : 0;
+    if (!best || w > best.w || (w === best.w && v > best.v)) best = { v, w, i };
+  });
+  return best ? best.v : null;
+}
+async function pumpPhoto() {
+  const r = await takePhoto('pump');
+  if (!r) return;
+  const p = parsePump(r.lines);
+  fillSheet(null, { gal: p.gal, ppg: p.ppg, total: p.total, photo: r.image || '', read: !!(r.lines && r.lines.length), ok: p.ok });
+}
+async function scanReceipt() {
+  const r = await takePhoto('receipt');
+  if (!r) return;
+  if (S.logDraft) S.logDraft.photo = r.image || S.logDraft.photo;
+  const tot = parseReceiptTotal(r.lines);
+  const keep = { date: $('#ls-date') && $('#ls-date').value, odo: $('#ls-odo') && $('#ls-odo').value, other: $('#ls-other') && $('#ls-other').value, by: $('#ls-by') && $('#ls-by').value, notes: $('#ls-notes') && $('#ls-notes').value };
+  const dr = S.logDraft;
+  logSheet(dr && dr.id, null, { total: tot, photo: dr && dr.photo });
+  S.logDraft.jobs = dr ? dr.jobs : []; S.logDraft.photo = dr ? dr.photo : '';
+  $$('#ls-jobs [data-act="logJob"]').forEach((b) => { const on = S.logDraft.jobs.includes(b.dataset.id); b.setAttribute('aria-pressed', on); b.firstChild.className = 'chk' + (on ? ' on' : ''); b.firstChild.innerHTML = on ? '<svg class="ic"><use href="#i-check"/></svg>' : ''; });
+  Object.keys(keep).forEach((k) => { const e = $('#ls-' + k); if (e && keep[k]) e.value = keep[k]; });
+  if (tot !== null) { $('#ls-cost').value = tot.toFixed(2); hud('Total ' + money(tot) + ' read', 'i-check'); }
+  else if (r.lines && r.lines.length) hud('Couldn’t find the total', 'i-info');
+}
+
+// ---------------------------------------------------------------- home: one car, a couple of taps from anything
+const isOnM = () => S.mode === 'live' || S.mode === 'demo';
+function connLink() {
+  if (S.mode === 'demo') return '<button class="connlink tap" data-act="disconnect" style="color:var(--blueT);font-size:17px">Exit demo</button>';
+  const name = (B && B.adapterName) || (S.pending && S.pending.adapterName) || store.get('adapter', '') || 'Adapter';
+  const c = S.mode === 'live' ? 'var(--green)' : S.mode === 'connecting' ? 'var(--orange)' : 'var(--sec)';
+  return '<button class="connlink tap" data-act="settings" aria-label="Adapter ' + (S.mode === 'live' ? 'connected' : S.mode === 'connecting' ? 'connecting' : 'not connected') + '"><i class="dot" style="background:' + c + '"></i>' + esc(name) + '</button>';
+}
+function homeIssues() {
+  const out = [], on = isOnM(), sev = { urgent: 0, warn: 1, watch: 2 };
+  if (on && HL.d) HL.d.list().forEach((f) => out.push({ sev: f.level, title: f.title, right: '', attr: 'data-go="health"' }));
+  if (on && S.codes) {
+    S.codes.stored.forEach((c) => out.push({ sev: 'warn', title: dtcShort(c), right: c, attr: 'data-act="openCode" data-code="' + esc(c) + '"' }));
+    S.codes.pending.forEach((c) => out.push({ sev: 'watch', title: dtcShort(c), right: c, attr: 'data-act="openCode" data-code="' + esc(c) + '"' }));
+  } else if (!on && VEH && VEH.lastCodes) VEH.lastCodes.list.forEach((c) => out.push({ sev: 'watch', title: dtcShort(c), right: c, attr: 'data-act="openCode" data-code="' + esc(c) + '"' }));
+  svcStatus().forEach((x) => { if (x.state === 'over' || x.state === 'soon') out.push({ sev: x.state === 'over' ? 'warn' : 'watch', title: x.n, right: x.label, attr: 'data-act="openSvc" data-id="' + esc(x.id) + '"' }); });
+  return out.sort((a, b) => sev[a.sev] - sev[b.sev]);
+}
+function dtcShort(c) {
+  const t = dtcText(c, makeKeyNow()) || c;
+  return t.replace(/\s*\(.*?\)\s*/g, ' ').replace(/Evaporative Emission( Control)? System/i, 'Fuel vapor system').replace(/\s+/g, ' ').trim();
+}
+const ISSUE_IC = { urgent: ['i-oct', 'red', 'Urgent'], warn: ['i-warn', 'orange', 'Check soon'], watch: ['i-eye', 'amber', 'Watch'] };
+function renderHome() {
+  const c = $('#carcard'); if (!c) return;
+  const on = isOnM(), v = VEH, hc = $('#h-conn');
+  if (hc) hc.innerHTML = connLink();
+  let h = '<div class="htitle"><h1><b>' + esc(v ? carNick(v) : 'Scanner') + '</b></h1>' + (v ? '<button class="iconbtn tap" data-act="vehicle" aria-label="Edit ' + esc(carNick(v)) + '"><svg class="ic" style="width:21px;height:21px"><use href="#i-pencil"/></svg></button>' : '') + '</div>';
+  const engineOn = D.rpm !== undefined && D.rpm > 300;
+  const sub = S.mode === 'demo' ? ['Demo data', 'blue'] : S.mode === 'live' ? [D.rpm === undefined ? 'Connected' : engineOn ? 'Engine running' : 'Engine off', ''] :
+    S.mode === 'connecting' ? [/Reconnect/.test(S.status) ? 'Reconnecting…' : 'Connecting…', 'orange'] : v ? ['Not connected', ''] : ['', ''];
+  if (sub[0]) h += '<div class="hsub ' + sub[1] + '">' + esc(sub[0]) + '</div>';
+  if (!v && S.mode === 'off') {
+    c.innerHTML = h + '<div class="firstrun"><svg class="ic"><use href="#i-truck"/></svg><b>No vehicle yet</b><span>Plug in the adapter and turn the key.</span>' +
+      '<button class="btn primary tap" data-act="connect">Connect adapter</button><button class="btn link tap" data-act="demo">Try demo</button></div>';
+    renderRoots();
+    return;
+  }
+  if (S.mode === 'connecting') {
+    h += '<div class="carrow" style="padding:6px 4px"><div class="spin"></div><div class="grow"><b style="font-size:17px">' + (/Reconnect/.test(S.status) ? 'Reconnecting' : 'Connecting') + '</b><span class="s">' + esc(S.status) + '</span></div></div>' +
+      '<button class="btn tap" data-act="cancelConnect" style="height:44px;flex-shrink:0">Cancel</button>';
+  }
+  // two big numbers: mpg and codes
+  const tm = tripMPG(F.trip), last = F.trips.length ? tripMPG(F.trips[F.trips.length - 1]) : null, tank = fillMPGsOf(F.fills);
+  const mpg = on && tm ? [tm, 'Trip mpg'] : last ? [last, 'Last trip mpg'] : tank ? [tank, 'Tank mpg'] : [null, 'Trip mpg'];
+  const n = on && S.codes ? S.codes.stored.length + S.codes.pending.length : !on && v && v.lastCodes ? v.lastCodes.list.length : null;
+  const codesLabel = on ? (S.codesLoading && !S.codes ? 'Reading codes' : 'Codes') : v && v.lastCodes ? 'Saved codes' : 'Codes';
+  h += '<div class="bign"><button class="tap" data-act="openMpg" data-mode="trip"><b class="num" id="h-mpg">' + (mpg[0] ? mpg[0].toFixed(1) : '–') + '</b><span id="h-mpgl">' + mpg[1] + '</span></button>' +
+    '<button class="tap' + (n ? ' orange' : '') + '" data-go="codes"><b class="num" id="h-codes">' + (n === null ? '–' : n) + '</b><span>' + codesLabel + '</span></button></div>';
+  if (S.mode === 'off') h += '<button class="btn primary tap" data-act="connect" style="flex-shrink:0">Connect to ' + esc(store.get('adapter', '') || 'adapter') + '</button>' +
+    (store.get('adapter', '') ? '' : '<button class="btn link tap" data-act="demo" style="flex-shrink:0">Try demo</button>');
+  const iss = homeIssues();
+  if (iss.length) {
+    h += '<div class="cap">Needs attention</div><div class="group">' + iss.slice(0, 6).map((x) => {
+      const ic = ISSUE_IC[x.sev] || ISSUE_IC.watch;
+      return '<button class="row tap issue" ' + x.attr + '><svg class="ic sev ' + ic[1] + '" role="img" aria-label="' + ic[2] + '"><use href="#' + ic[0] + '"/></svg><span class="grow" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(x.title) +
+        '</span><span class="val' + (x.sev === 'urgent' ? ' red' : '') + '">' + esc(x.right) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
+    }).join('') + '</div>';
+  }
+  if (on || (S.mode === 'connecting' && B === null && NAT.held)) {
+    const R = (k, name, id) => '<button class="row tap" data-go="live"><span class="grow">' + name + '</span><span class="readv" id="' + id + '">—</span><span class="readu">' + (k === 'volt' ? 'V' : k === 'cool' ? unit('cool') : unit(k)) + '</span></button>';
+    h += '<div class="cap">Readings</div><div class="group">' + R('cool', 'Coolant', 'h-cool') + R('volt', 'Battery', 'h-volt') + R('rpm', 'Engine speed', 'h-rpm') + R('speed', 'Speed', 'h-spd') + '</div>';
+  }
+  const rd = S.ready, odo = odoNow();
+  h += '<div class="group" style="margin-top:12px">' +
+    '<button class="row tap" data-go="ready"><span class="grow">Emissions readiness</span><span class="val num" id="h-ready">' + (on && rd ? rd.monitors.filter((m) => m.ready).length + ' of ' + rd.monitors.length : on ? 'Check' : '–') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
+    '<button class="row tap" data-go="health"><span class="grow">Drive Health</span><span class="val" id="hc-sub"></span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
+    '<button class="row tap" data-act="tab" data-t="service"><span class="grow">Odometer</span><span class="val num">' + (odo !== null ? nf(odo) + ' mi' : 'Add') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button></div>';
+  c.innerHTML = h;
+  renderRoots();
   renderHealthCard();
   updateHome();
 }
-function renderTiles() {
-  const on = S.mode === 'live' || S.mode === 'demo';
-  const n = S.codes ? S.codes.stored.length + S.codes.pending.length : null;
-  const b = $('#h-badge'); b.style.display = n ? 'flex' : 'none'; b.textContent = n || '';
-  const tc = $('#t-codes');
-  tc.textContent = !on ? '—' : S.codesLoading && !S.codes ? 'Reading...' : n === null ? 'Tap to read' : n ? n + ' found' : 'No codes';
-  tc.className = 'tv' + (n ? ' red' : '');
-  const tf = on && S.tests ? S.tests.filter((t) => !t.notRun && !t.pass).length : 0, rd = S.ready;
-  $('#t-ready').innerHTML = !on ? '—' : (rd ? rd.monitors.filter((m) => m.ready).length + (tf ? '/' : ' of ') + rd.monitors.length + ' ready' : tf ? '' : 'Tap to check') +
-    (tf ? (rd ? ' · ' : '') + '<span style="color:var(--redT);font-weight:600">' + tf + ' test' + (tf > 1 ? 's' : '') + ' failed</span>' : '');
-  const sc = S.scan;
-  $('#t-sys').textContent = !on ? '—' : sc.state === 'done' ? sc.results.length + ' found · ' + sc.results.filter((r) => r.dtcs.length).length + ' w/ codes' : sc.state === 'scanning' ? 'Scanning...' : 'Tap to scan';
-  if (S.mis && S.mis.length) { const w = S.mis.reduce((a, x) => (x.cur > a.cur ? x : a), S.mis[0]); $('#t-mis').textContent = w.cur ? 'Cyl ' + w.cyl + ' · ' + w.cur : 'All clear'; }
-  else $('#t-mis').textContent = !on ? '—' : 'Tap to read';
-  const xa = S.extra.find((x) => x.state === 1);
-  $('#t-extra').textContent = !on ? '—' : xa ? 'ATF ' + tempStr(xa.v) : 'Maker data';
+// Something changed (codes, readiness, scan...): redraw Home, the other tab roots and the badge.
+function renderTiles() { renderHome(); }
+function renderRoots() {
   renderTabbar();
-  const t = top();
-  if (t === 'livetab') renderLiveTab(); else if (t === 'diag') renderDiag(); else if (t === 'log') renderLog();
+  renderDiag(); renderLiveTab(); renderLog(); renderService();
+  if (G.shown) renderGarage();
 }
 function updateHome() {
-  const on = S.mode === 'live' || S.mode === 'demo';
-  if (!on) { ['#t-live', '#t-fuel'].forEach((s) => { $(s).textContent = '—'; }); updateFuelCard(); return; }
-  const set = (id, v) => { const e = $(id); if (e) e.textContent = v; };
-  set('#h-rpm', fmt('rpm', D.rpm)); set('#h-spd', fmt('speed', D.speed)); set('#h-cool', D.cool === undefined ? '—' : tempStr(D.cool).replace(/°[FC]/, '°'));
-  set('#h-volt', D.volt ? D.volt.toFixed(1) + ' V' : '—');
-  $('#t-live').textContent = D.rpm === undefined ? 'Tap to view' : fmt('rpm', D.rpm) + ' rpm · ' + fmt('speed', D.speed) + ' ' + unit('speed');
-  $('#t-fuel').textContent = D.stft1 !== undefined && D.ltft1 !== undefined ? 'B1 ' + pct(D.stft1 + D.ltft1) : 'Tap to view';
+  const set = (id, v, cls) => { const e = $(id); if (e) { e.textContent = v; if (cls !== undefined) e.className = 'readv' + (cls ? ' ' + cls : ''); } };
+  if (!isOnM()) { updateFuelCard(); return; }
+  const lv = (k, v) => { const l = readLevel(k, v); return l === 'red' ? 'red' : l === 'orange' ? 'orange' : ''; };
+  set('#h-rpm', fmt('rpm', D.rpm), ''); set('#h-spd', fmt('speed', D.speed), '');
+  set('#h-cool', D.cool === undefined ? '—' : String(Math.round(conv('cool', D.cool))), lv('cool', D.cool));
+  set('#h-volt', D.volt ? D.volt.toFixed(1) : '—', lv('volt', D.volt));
   updateFuelCard();
   if (Date.now() - (HL.cardAt || 0) > 2000) { HL.cardAt = Date.now(); renderHealthCard(); }
 }
 function updateFuelCard() {
-  const t = F.trip, m = tripMPG(t), s = spendStats();
-  $('#fc-mpg').textContent = m ? m.toFixed(1) : '—';
-  $('#fc-sub').textContent = t && t.miles >= 0.1 ? t.miles.toFixed(1) + ' mi · ' + money(t.gal * F.price) + ' this trip' : s.cur ? money(s.cur) + ' on gas this month' : 'Live MPG, trips & fill-ups';
+  const t = F.trip, m = tripMPG(t), e = $('#h-mpg');
+  if (e && isOnM() && m) { e.textContent = m.toFixed(1); const l = $('#h-mpgl'); if (l) l.textContent = 'Trip mpg'; }
+  odoTick();
+}
+// Tank mpg from any car's fill-ups (newest full-to-full).
+function fillMPGsOf(fills) {
+  const f = (fills || []).slice().sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : (a.odo || 0) - (b.odo || 0)));
+  let prev = null, gal = 0, last = null;
+  f.forEach((x) => { if (prev) gal += x.gal; if (x.full && x.odo) { if (prev && x.odo > prev.odo && gal > 0) last = (x.odo - prev.odo) / gal; prev = x; gal = 0; } });
+  return last;
 }
 
 // ---------------------------------------------------------------- codes
@@ -1110,6 +1619,7 @@ async function loadCodes() {
   try {
     const r = await job(() => B.codes());
     S.codes = r; S.ff = r.ff; if (r.ready) S.ready = r.ready;
+    if (r.ok && VEH && S.mode === 'live') { VEH.lastCodes = { at: Date.now(), list: r.stored.concat(r.pending) }; saveVeh(VEH); }
   } catch (e) { S.codes = { ok: false, mil: false, stored: [], pending: [], permanent: [] }; }
   S.codesLoading = false; renderCodes(); renderTiles();
 }
@@ -1148,8 +1658,8 @@ function openCode(code) {
   if (cz) h += '<div class="cap in">Common causes</div><ul class="causes">' + cz.map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>';
   h += relatedTests(code);
   h += '<p class="foot" style="text-align:left">Look the code up for your exact model before buying parts.</p>';
-  S.sheetCode = code;
   openSheet(code, h);
+  S.sheetCode = code;   // refreshed when test results arrive
 }
 
 // ---------------------------------------------------------------- readiness
@@ -1754,23 +2264,26 @@ async function runCheck() {
 // these gauges itself (BLEBridge.swift) and hands the trip totals back when you return.
 const LG_ITEMS = {
   cool: { n: 'Coolant', pids: ['cool'] },
-  tmpg: { n: 'Trip MPG', pids: 'fuel' },
-  impg: { n: 'Instant MPG', pids: 'fuel' },
-  cost: { n: 'Trip cost', pids: 'fuel' },
   volt: { n: 'Battery', pids: ['volt'] },
-  rpm: { n: 'RPM', pids: ['rpm'] },
+  tmpg: { n: 'Trip mpg', pids: 'fuel' },
   speed: { n: 'Speed', pids: ['speed'] },
-  fuel: { n: 'Fuel level', pids: ['fuel'] },
+  rpm: { n: 'Engine speed', pids: ['rpm'] },
+  codes: { n: 'Codes', pids: [] },
+  impg: { n: 'Instant mpg', pids: 'fuel' },
+  cost: { n: 'Trip cost', pids: 'fuel' },
   dist: { n: 'Distance', pids: 'fuel' },
   time: { n: 'Trip time', pids: 'fuel' },
+  fuel: { n: 'Fuel level', pids: ['fuel'] },
   oil: { n: 'Oil temp', pids: ['oil'] },
   iat: { n: 'Intake temp', pids: ['iat'] },
   load: { n: 'Engine load', pids: ['load'] },
   tps: { n: 'Throttle', pids: ['tps'] },
 };
-const LG = { on: store.get('lg.on', '1') === '1', keys: (store.get('lg.keys', 'cool,tmpg,volt,rpm') || '').split(',').filter((k) => LG_ITEMS[k]).slice(0, 4), last: 0, started: false, paused: false };
-while (LG.keys.length < 4) LG.keys.push(['cool', 'tmpg', 'volt', 'rpm'].find((k) => !LG.keys.includes(k)) || 'speed');
+const LG_MAX = 4;   // the card has room for four; Settings lets you pick 1 to 4
+const LG = { on: store.get('lg.on', '1') === '1', keys: (store.get('lg.keys', 'cool,volt,tmpg,codes') || '').split(',').filter((k) => LG_ITEMS[k]).slice(0, LG_MAX), last: 0, started: false, paused: false };
+if (!LG.keys.length) LG.keys = ['cool', 'volt', 'tmpg', 'codes'];
 const lgActive = () => LG.on && NativeTransport.available() && S.mode === 'live' && !!B;
+const codeCount = () => (S.codes ? S.codes.stored.length + S.codes.pending.length : -1);
 function lgPollKeys() {
   if (!lgActive()) return [];
   const out = [];
@@ -1789,7 +2302,10 @@ function lgItem(k) {
     case 'cost': it.label = 'Trip cost'; if (F.trip) it.value = money(F.trip.gal * F.price); break;
     case 'volt': if (has('volt')) { it.value = D.volt.toFixed(1); it.unit = 'V'; it.level = D.volt < 11.8 ? 2 : D.volt < 12.2 ? 1 : 0; } break;
     case 'speed': if (has('speed')) { it.value = fmt('speed', D.speed); it.unit = unit('speed'); } break;
-    default: if (has(k)) { it.value = fmt(k, D[k]); it.unit = unit(k) === 'rpm' ? '' : unit(k); }
+    case 'codes': { const n = codeCount(); if (n >= 0) { it.value = String(n); it.level = n > 0 ? 1 : 0; } break; }
+    case 'dist': if (F.trip) { it.value = (S.speedU === 'mph' ? F.trip.miles : F.trip.miles * 1.609).toFixed(1); it.unit = S.speedU === 'mph' ? 'mi' : 'km'; } break;
+    case 'time': if (F.trip) { const m = Math.floor((F.trip.secs || 0) / 60); it.value = m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'; } break;
+    default: if (has(k)) { it.value = fmt(k, D[k]); it.unit = unit(k); }
   }
   return it;
 }
@@ -1806,7 +2322,7 @@ function lgAlert() {
 function lgCfg() {
   return { vehicle: vehicleName(), keys: LG.keys, tempF: S.tempU === 'F', mph: S.speedU === 'mph', fuel: B && B.supported('maf') ? 'maf' : (B && ['map', 'rpm', 'iat'].every((k) => B.supported(k)) ? 'sd' : ''),
     disp: (VEH && VEH.disp) || 2.5, price: F.price, miles: F.trip ? F.trip.miles : 0, gal: F.trip ? F.trip.gal : 0, voltPid: !!(B && B.e && B.e.sup && B.e.sup[0x42]),
-    labels: LG.keys.map((k) => LG_ITEMS[k].n) };
+    labels: LG.keys.map((k) => LG_ITEMS[k].n), codes: codeCount() };
 }
 function lgTick(force) {
   if (NAT.on || !lgActive() || LG.paused) return;   // the app's engine fills the card itself
@@ -1817,13 +2333,19 @@ function lgTick(force) {
 }
 function lgEnd() { if (NAT.on) return; if (LG.started) { LG.started = false; try { nativePost({ op: 'gauges', action: 'end' }); } catch (e) { /* ignore */ } } }
 function lgSettingsHtml() {
-  if (!NativeTransport.available()) return '<div class="cap">CarPlay & Lock Screen</div><div class="group"><div class="row"><span class="grow">Live gauges</span><span class="val">iPhone app only</span></div></div>' +
-    '<p class="foot" style="text-align:left;margin:0 4px">In the installed iPhone app, four gauges you pick show on your CarPlay Dashboard and Lock Screen while you drive.</p>';
-  const rows = LG.keys.map((k, i) => '<button class="row tap" data-act="lgSlot" data-i="' + i + '"><span class="grow">Gauge ' + (i + 1) + '</span><span class="val">' + LG_ITEMS[k].n + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('');
-  return '<div class="cap">CarPlay & Lock Screen</div><div class="group"><div class="row"><span class="grow">Live gauges</span><button class="switch tap' + (LG.on ? ' on' : '') + '" data-act="lgToggle" aria-label="Live gauges"><i></i></button></div>' +
-    (LG.on ? rows : '') + '</div><p class="foot" style="text-align:left;margin:0 4px">While connected, these show on your CarPlay Dashboard and Lock Screen, and keep updating with the phone locked. Turn on Live Activities in Settings › Scanner if they don’t appear.</p>';
+  if (!NativeTransport.available()) return '<div class="cap">CarPlay and Lock Screen</div><div class="group"><div class="row"><span class="grow">Live gauges</span><span class="val">iPhone app only</span></div></div>';
+  return '<div class="cap">CarPlay and Lock Screen</div><div class="group"><div class="row"><span class="grow">Live gauges</span><button class="switch tap' + (LG.on ? ' on' : '') + '" data-act="lgToggle" aria-label="Live gauges"><i></i></button></div>' +
+    (LG.on ? '<button class="row tap" data-act="lgPicker"><span class="grow">Shown</span><span class="val">' + esc(LG.keys.map((k) => LG_ITEMS[k].n).join(', ')) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' : '') + '</div>';
 }
-
+// Pick up to four items for the Live Activity. Order = the order you picked them.
+function lgPicker() {
+  const n = LG.keys.length;
+  openSheet('CarPlay and Lock Screen', '<div class="cap" id="lg-count">' + n + ' of ' + LG_MAX + ' picked</div><div class="group" id="lg-list">' + Object.keys(LG_ITEMS).map((k) => {
+    const i = LG.keys.indexOf(k);
+    return '<button class="row tap" data-act="lgPick" data-k="' + k + '" aria-pressed="' + (i >= 0) + '"><span class="grow">' + LG_ITEMS[k].n + '</span>' +
+      (i >= 0 ? '<span class="val num">' + (i + 1) + '</span><svg class="ic" style="color:var(--blueT)"><use href="#i-check"/></svg>' : '<span class="ic"></span>') + '</button>';
+  }).join('') + '</div><p class="foot" style="text-align:left;margin:0 4px">Shown in the order you pick them. Tap one to remove it.</p>');
+}
 // ---------------------------------------------------------------- drive health
 // health.js does the thinking; this feeds it live readings, runs the slower checks every few minutes,
 // shows what it finds, and keeps a short history of drives per vehicle (for trends later).
@@ -1895,15 +2417,15 @@ function hlFinish(show, end) {
   if (top() === 'health') renderHealth();
 }
 function renderHealthCard() {
-  const sub = $('#hc-sub'), chip = $('#hc-chip');
+  const sub = $('#hc-sub');
   if (!sub) return;
   const on = (S.mode === 'live' || S.mode === 'demo') && HL.d;
   const w = on ? HL.d.worst() : null, n = on ? HL.d.list().filter((f) => f.level !== 'watch').length : 0;
-  if (!on) { sub.textContent = HL.drives.length ? 'Last drive: ' + driveVerdict(HL.drives[HL.drives.length - 1]) : 'Watches your drive for problems'; chip.style.display = 'none'; return; }
-  if (w && w.level === 'urgent') { sub.textContent = w.title; chip.className = 'chip red'; chip.textContent = 'Urgent'; }
-  else if (n) { sub.textContent = w.title; chip.className = 'chip orange'; chip.textContent = n === 1 ? '1 to look at' : n + ' to look at'; }
-  else { const okN = HL.d.checks().filter((c) => c.state === 'ok').length; sub.textContent = okN ? 'Watching · ' + okN + ' checks OK so far' : 'Watching this drive'; chip.className = 'chip green'; chip.textContent = w ? '1 to watch' : 'OK'; if (w) chip.className = 'chip gray'; }
-  chip.style.display = '';
+  sub.className = 'val';
+  if (!on) { sub.textContent = HL.drives.length ? 'Last drive saved' : ''; return; }
+  if (w && w.level === 'urgent') { sub.textContent = 'Urgent'; sub.className = 'val red'; }
+  else if (n) { sub.textContent = n + ' to look at'; sub.className = 'val orange'; }
+  else sub.textContent = w ? '1 to watch' : 'Watching';
 }
 function driveVerdict(s) {
   const n = s.findings.filter((f) => f.level !== 'watch').length;
@@ -2133,29 +2655,32 @@ function readLevel(k, v) {
   return '';
 }
 const LT_TILES = [['rpm', 'Engine speed', 0, 6000], ['speed', 'Speed', 0, 160], ['cool', 'Coolant', 40, 120], ['volt', 'Battery', 10, 16]];
-const navRow = (o) => '<button class="row tap" ' + o.attr + '><svg class="ic li"><use href="#' + o.icon + '"/></svg><span class="grow">' + esc(o.label) + '</span>' +
+const navRow = (o) => '<button class="row tap" ' + o.attr + '><span class="grow">' + esc(o.label) + '</span>' +
   '<span class="val' + (o.cls ? ' ' + o.cls : '') + '"' + (o.id ? ' id="' + o.id + '"' : '') + '>' + (o.val || '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
 function connectCard(msg) {
   const conn = S.mode === 'connecting';
-  return '<div class="offcard">' + (conn ? '<div class="loading" style="padding:4px 0;justify-content:flex-start"><div class="spin"></div>' + esc(S.status || 'Connecting...') + '</div>'
-    : '<p>' + msg + '</p><button class="btn primary tap" data-act="connect">Connect Adapter</button><button class="btn tap" data-act="demo" style="height:44px">Try Demo</button>') + '</div>';
+  return conn ? '<div class="loading" style="padding:8px 4px;justify-content:flex-start"><div class="spin"></div>' + esc(S.status || 'Connecting...') + '</div>'
+    : '<div class="group" style="margin-top:12px"><button class="row tap act" data-act="connect"><span class="grow">Connect Adapter</span></button>' +
+      (store.get('adapter', '') ? '' : '<button class="row tap act" data-act="demo"><span class="grow">Try Demo</span></button>') + '</div>';
 }
+const rootHead = (title, extra) => '<div class="hhead"><span class="grow"></span>' + (extra || '') + connLink() + '</div><div class="htitle"><h1>' + title + '</h1></div>';
 function renderLiveTab() {
   const el = $('#livetabbody'); if (!el) return;
   const on = isOn(), alOn = AL.rules.filter((r) => r.on).length;
-  let h = '<div class="homehead"><h1>Live</h1><button class="iconbtn tap" data-go="alerts" aria-label="Custom alerts"><svg class="ic"><use href="#i-bell"/></svg></button></div>';
-  if (!on) h += connectCard('Connect to see live readings from the truck.');
+  const rec = S.rec ? '<button class="connlink tap" data-go="live" style="color:var(--redT)"><i class="dot" style="background:var(--red)"></i>Recording</button>' : '';
+  let h = rootHead('Live', rec);
+  if (!on) h += connectCard();
   else {
-    h += '<div class="ntiles">' + LT_TILES.map((t) => '<button class="ntile tap" data-go="live" id="lt-' + t[0] + '"><span class="nl">' + t[1] + '</span><span class="nv"><span class="nvv">—</span><small>' + (t[0] === 'volt' ? 'V' : unit(t[0])) + '</small></span><span class="nb"><i></i></span></button>').join('') + '</div>';
-    const n = B ? PIDS.filter((p) => B.supported(p.k)).length : 0;
-    h += '<button class="linkrow tap" data-go="live"><span>All gauges &amp; graph</span><span>' + (n ? n + ' readings' : '') + '</span></button>';
+    h += '<div class="group" style="display:grid;grid-template-columns:1fr 1fr;margin-top:12px">' + LT_TILES.map((t, i) => '<button class="ntile tap" data-go="live" id="lt-' + t[0] + '" style="border-radius:0;background:none;' +
+      (i % 2 ? 'border-left:.5px solid var(--sep);' : '') + (i > 1 ? 'border-top:.5px solid var(--sep);' : '') + '"><span class="nv"><span class="nvv">—</span><small>' + (t[0] === 'volt' ? 'V' : unit(t[0])) + '</small></span><span class="nl">' + t[1] + '</span></button>').join('') + '</div>';
   }
-  const xa = S.extra.find((x) => x.state === 1);
-  h += '<div class="group">' +
-    navRow({ attr: 'data-go="fuel"', icon: 'i-wave', label: 'Fuel Trim', id: 'lt-trim', val: '' }) +
-    navRow({ attr: 'data-go="extra"', icon: 'i-thermo', label: makeName() + ' Data', val: on && xa ? 'ATF ' + tempStr(xa.v).replace(/[FC]$/, '') : '' }) +
-    navRow({ attr: 'data-go="recs"', icon: 'i-recs', label: 'Recordings', val: RECS.length ? String(RECS.length) : '' }) +
-    navRow({ attr: 'data-go="alerts"', icon: 'i-bell', label: 'Custom Alerts', val: alOn ? alOn + ' on' : '' }) + '</div>';
+  const n = on && B ? PIDS.filter((p) => B.supported(p.k)).length : 0, xa = S.extra.find((x) => x.state === 1);
+  h += '<div class="group" style="margin-top:12px">' +
+    navRow({ attr: 'data-go="live"', label: 'Gauges, chart and all readings', val: n ? String(n) : '' }) +
+    navRow({ attr: 'data-go="alerts"', label: 'Alerts', val: alOn ? alOn + ' on' : '' }) +
+    navRow({ attr: 'data-go="recs"', label: 'Recordings', val: RECS.length ? String(RECS.length) : '' }) + '</div>' +
+    '<div class="cap">Fuel and air</div><div class="group">' + navRow({ attr: 'data-go="fuel"', label: 'Fuel trim', id: 'lt-trim', val: '' }) + '</div>' +
+    '<div class="cap">' + esc(makeName()) + '</div><div class="group">' + navRow({ attr: 'data-go="extra"', label: makeName() + ' data', val: on && xa ? 'Trans ' + tempStr(xa.v) : '' }) + '</div>';
   el.innerHTML = h;
   updateLiveTab();
 }
@@ -2166,8 +2691,6 @@ function updateLiveTab() {
     const v = D[t[0]], lv = readLevel(t[0], v);
     e.className = 'ntile tap' + (lv ? ' ' + lv : '');
     e.querySelector('.nvv').textContent = v === undefined ? '—' : t[0] === 'volt' ? v.toFixed(1) : fmt(t[0], v);
-    const f = v === undefined ? 0 : Math.max(0, Math.min(1, (v - t[2]) / (t[3] - t[2])));
-    e.querySelector('.nb i').style.width = (f * 100).toFixed(1) + '%';
   });
   const tr = $('#lt-trim');
   if (tr) { const tt = D.stft1 !== undefined && D.ltft1 !== undefined ? D.stft1 + D.ltft1 : undefined, lv = readLevel('trim', tt); tr.textContent = tt === undefined ? '' : 'B1 ' + pct(tt); tr.className = 'val' + (lv ? ' ' + lv : ''); }
@@ -2175,20 +2698,39 @@ function updateLiveTab() {
 function diagStatus() {
   const on = isOn(), c = S.codes, sc = S.scan, rd = S.ready;
   const n = c ? c.stored.length + c.pending.length : null;
-  const codes = !on ? ['', ''] : S.codesLoading && !c ? ['Reading...', ''] : n === null ? ['Not read', ''] : n ? [String(n), 'red'] : ['None', ''];
-  const sys = !on ? ['', ''] : sc.state === 'scanning' ? ['Scanning...', 'blue'] : sc.state === 'done' ? (() => { const w = sc.results.filter((r) => r.dtcs.length).length; return w ? [w + ' with codes', 'red'] : ['No codes', '']; })() : ['Not scanned', ''];
+  const codes = !on ? ['', ''] : S.codesLoading && !c ? ['Reading...', ''] : n === null ? ['Not read', ''] : n ? [String(n), 'orange'] : ['None', ''];
+  const sys = !on ? ['', ''] : sc.state === 'scanning' ? ['Scanning...', ''] : sc.state === 'done' ? (() => { const w = sc.results.filter((r) => r.dtcs.length).length; return w ? [w + ' with codes', 'orange'] : ['No codes', '']; })() : ['Not scanned', ''];
   const nr = rd ? rd.monitors.filter((m) => !m.ready).length : null;
-  const ready = !on ? ['', ''] : nr === null ? ['Not checked', ''] : nr ? [nr + ' not ready', 'orange'] : ['All ready', ''];
+  const ready = !on ? ['', ''] : nr === null ? ['Not checked', ''] : [rd.monitors.length - nr + ' of ' + rd.monitors.length, nr ? 'amber' : ''];
   let mis = !on ? ['', ''] : ['Not read', ''];
-  if (on && S.mis && S.mis.length) { const w = S.mis.reduce((a, x) => (x.cur > a.cur ? x : a), S.mis[0]); mis = w.cur ? ['Cyl ' + w.cyl + ' · ' + w.cur, w.cur >= 3 ? 'orange' : ''] : ['None', '']; }
-  return { codes, sys, ready, mis };
+  if (on && S.mis && S.mis.length) { const w = S.mis.reduce((a, x) => (x.cur > a.cur ? x : a), S.mis[0]); mis = w.cur ? ['Cyl ' + w.cyl + ', ' + w.cur, w.cur >= 3 ? 'orange' : ''] : ['None', '']; }
+  const tf = on && S.tests ? S.tests.filter((t) => !t.notRun && !t.pass).length : 0;
+  const tests = !on ? ['', ''] : S.tests ? (tf ? [tf + ' failed', 'orange'] : ['All passed', '']) : S.testsLoading ? ['Reading...', ''] : ['Not read', ''];
+  return { codes, sys, ready, mis, tests };
 }
 function renderDiag() {
   const el = $('#diagbody'); if (!el) return;
-  const st = diagStatus(), r = (go, icon, label, s) => navRow({ attr: 'data-go="' + go + '"', icon, label, val: esc(s[0]), cls: s[1] });
-  el.innerHTML = '<div class="cap">This truck</div><div class="group">' + r('codes', 'i-warn', 'Codes', st.codes) + r('systems', 'i-layers', 'All Systems', st.sys) +
-    r('ready', 'i-checkc', 'Readiness', st.ready) + r('misfire', 'i-bolt', 'Misfire', st.mis) + '</div>' +
-    (isOn() ? '' : connectCard('Code lookup above works without the truck. Connect to read this truck’s codes and tests.'));
+  const on = isOn(), st = diagStatus(), c = S.codes, rd = S.ready;
+  const n = on && c ? c.stored.length + c.pending.length : null;
+  let h = '<div class="bign"><button class="tap' + (n ? ' orange' : '') + '" data-go="codes"><b class="num" id="d-codes">' + (n === null ? '–' : n) + '</b><span>Engine codes</span></button>' +
+    '<button class="tap' + (on && c && c.mil ? ' orange' : '') + '" data-go="codes"><b>' + (on && c ? (c.mil ? 'On' : 'Off') : '–') + '</b><span>Check engine light</span></button></div>';
+  if (on) {
+    h += '<div class="twobtn"><button class="btn primary tap" data-act="loadCodes">' + (S.codesLoading ? 'Reading…' : 'Scan codes') + '</button><button class="btn tap" data-go="systems">Scan all systems</button></div>';
+    if (c && (c.stored.length || c.pending.length)) {
+      h += '<div class="group" style="margin-top:12px">' + c.stored.map((x) => [x, 'Stored']).concat(c.pending.map((x) => [x, 'Pending'])).map((x) =>
+        '<button class="row tap" data-act="openCode" data-code="' + esc(x[0]) + '"><span class="grow"><span style="font-weight:600">' + esc(x[0]) + '</span><span class="sub">' + esc(dtcShort(x[0])) + '</span></span><span class="val">' + x[1] + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') +
+        '<button class="row tap dest" data-act="clearEngine"><span class="grow">Clear engine codes</span></button></div>';
+    }
+  } else h += connectCard();
+  const sc = S.scan;
+  h += '<div class="cap">All systems</div><div class="group">' + (sc.state === 'done' && sc.results.length ? sc.results.map((r, i) =>
+    '<button class="row tap" data-act="openModule" data-i="' + i + '"><span class="grow">' + esc(r.name) + '</span><span class="val' + (r.dtcs.length ? ' orange' : '') + '">' + (r.dtcs.length ? r.dtcs.length + ' code' + (r.dtcs.length > 1 ? 's' : '') : 'No codes') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('')
+    : navRow({ attr: 'data-go="systems"', label: 'Brakes, airbags, body and more', val: esc(st.sys[0]), cls: st.sys[1] })) + '</div>';
+  h += '<div class="cap">Emissions and tests</div><div class="group">' + navRow({ attr: 'data-go="ready"', label: 'Readiness', val: esc(st.ready[0]), cls: st.ready[1] }) +
+    navRow({ attr: 'data-go="tests"', label: 'Monitor tests', val: esc(st.tests[0]), cls: st.tests[1] }) + navRow({ attr: 'data-go="misfire"', label: 'Misfires', val: esc(st.mis[0]), cls: st.mis[1] }) + '</div>';
+  h += '<div class="cap">Drive Health</div><div class="group">' + navRow({ attr: 'data-go="health"', label: 'Findings', val: on && HL.d ? (HL.d.list().length ? String(HL.d.list().length) : 'None') : '' }) +
+    navRow({ attr: 'data-go="alerts"', label: 'Custom alerts', val: AL.rules.filter((r) => r.on).length ? AL.rules.filter((r) => r.on).length + ' on' : '' }) + '</div>';
+  el.innerHTML = h;
   renderDtcResults();
 }
 // Look up any code offline: generic text plus the maker's own (Toyota ABS codes and so on).
@@ -2212,19 +2754,36 @@ function renderDtcResults() {
   el.innerHTML = res.length ? '<div class="group">' + res.map((x) => '<button class="row tap" data-act="lookupCode" data-code="' + esc(x.code) + '"><span class="grow"><b style="font-weight:600">' + esc(x.code) + '</b><span class="sub">' + esc(x.text) + '</span></span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') + '</div>'
     : '<p class="foot" style="margin:0">No match. Codes look like P0441 or C1249.</p>';
 }
+// Trips tab: this trip, recent trips, fuel (with the pump photo), past drives.
 function renderLog() {
   const el = $('#logbody'); if (!el) return;
-  const trips = F.trips.filter((t) => t.gal > 0 && t.miles > 0), mi = trips.reduce((a, t) => a + t.miles, 0), gal = trips.reduce((a, t) => a + t.gal, 0);
-  const last = F.trips.length ? tripMPG(F.trips[F.trips.length - 1]) : null, s = spendStats();
-  const mon = new Date().toLocaleString('en-US', { month: 'short' }).toUpperCase();
-  el.innerHTML = '<div class="homehead"><h1>Log</h1></div>' +
-    '<div class="sumcard"><div><b>' + (gal > 0 ? (mi / gal).toFixed(1) : '—') + '</b><span>Avg MPG</span></div><div><b>' + (s.cur ? '$' + Math.round(s.cur) : '—') + '</b><span>Gas · ' + mon + '</span></div><div><b>' + HL.drives.length + '</b><span>Drives</span></div></div>' +
-    '<div class="cap">Fuel</div><div class="group">' +
-    navRow({ attr: 'data-act="openMpg" data-mode="trip"', icon: 'i-pump', label: 'Trips & MPG', val: last ? 'Last ' + last.toFixed(1) : '' }) +
-    navRow({ attr: 'data-act="openMpg" data-mode="fills"', icon: 'i-plus', label: 'Fill-Ups', val: F.fills.length ? String(F.fills.length) : '' }) + '</div>' +
-    '<div class="cap">Truck history</div><div class="group">' +
-    navRow({ attr: 'data-go="health"', icon: 'i-pulse', label: 'Past Drives', val: HL.drives.length ? String(HL.drives.length) : '' }) +
-    navRow({ attr: 'data-go="recs"', icon: 'i-recs', label: 'Recordings', val: RECS.length ? String(RECS.length) : '' }) + '</div>';
+  const t = F.trip, m = tripMPG(t), tank = fillMPGsOf(F.fills), s = spendStats(), on = isOn();
+  const last = F.trips.length ? tripMPG(F.trips[F.trips.length - 1]) : null;
+  const R = (label, val, attr, cls) => attr ? navRow({ attr, label, val: esc(val), cls }) : '<div class="row"><span class="grow">' + esc(label) + '</span><span class="val num">' + esc(val) + '</span></div>';
+  const A = (label, attr) => '<button class="row tap act" ' + attr + '><span class="grow">' + esc(label) + '</span></button>';
+  let h = rootHead('Trips');
+  h += '<div class="bign"><button class="tap" data-act="openMpg" data-mode="trip"><b class="num" id="tr-mpg">' + (m ? m.toFixed(1) : last ? last.toFixed(1) : '–') + '</b><span>' + (m || !last ? 'Trip mpg' : 'Last trip mpg') + '</span></button>' +
+    '<button class="tap" data-act="openMpg" data-mode="fills"><b class="num">' + (tank ? tank.toFixed(1) : '–') + '</b><span>Tank mpg</span></button></div>';
+  if (t && (t.miles >= 0.05 || on)) {
+    const mins = Math.floor((t.secs || 0) / 60);
+    h += '<div class="cap">This trip</div><div class="group">' + R('Distance', t.miles.toFixed(1) + ' mi') + R('Fuel used', t.gal.toFixed(2) + ' gal') + R('Cost', money(t.gal * F.price)) +
+      R('Time', mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min') + '</div>';
+  }
+  const recent = F.trips.slice(-3).reverse();
+  h += '<div class="cap">Recent trips</div><div class="group">' + recent.map((x) => {
+    const mm = tripMPG(x), d = new Date(x.start);
+    return '<button class="row tap" data-act="openMpg" data-mode="trip"><span class="grow">' + esc(d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) +
+      '</span><span class="val num strong">' + (mm ? mm.toFixed(1) + ' mpg' : x.miles.toFixed(1) + ' mi') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
+  }).join('') + A('Trips and MPG', 'data-act="openMpg" data-mode="trip"') + '</div>';
+  const fills = F.fills.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 2), mon = new Date().toLocaleString('en-US', { month: 'long' });
+  h += '<div class="cap">Fuel</div><div class="group">' + R('Spent in ' + mon, money(s.cur)) +
+    fills.map((x) => R(new Date(x.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' fill-up', money(x.total || x.gal * x.ppg), 'data-act="editFill" data-id="' + esc(x.id) + '"')).join('') +
+    R('Fuel price', '$' + F.price.toFixed(2), 'data-act="setPrice"') +
+    A('Snap pump photo', 'data-act="pumpPhoto"') + A('Type in fill-up', 'data-act="addFill"') +
+    (F.fills.length > 2 ? A('All fill-ups', 'data-act="openMpg" data-mode="fills"') : '') + '</div>';
+  h += '<div class="cap">Drives</div><div class="group">' + R('Past drives', HL.drives.length ? String(HL.drives.length) : '', 'data-go="health"') +
+    R('Recordings', RECS.length ? String(RECS.length) : '', 'data-go="recs"') + R('Spending', s.cur ? money(s.cur) : '', 'data-act="openMpg" data-mode="spend"') + '</div>';
+  el.innerHTML = h;
 }
 function recListHtml() {
   return RECS.slice().reverse().map((r) => '<button class="row tap" data-act="openRec" data-id="' + r.id + '"><span class="grow">' + esc(r.name) +
@@ -2468,6 +3027,7 @@ function natSettingsHtml() {
 // ---------------------------------------------------------------- refresh
 function updateAll() {
   fuelTick();
+  odoTick();
   if (S.mode === 'live' && Date.now() - GAP.last > 60000) odoCheck();
   lgTick();
   hlDeep();
@@ -2485,6 +3045,34 @@ function refreshAll() { renderHome(); const t = top(); if (t !== 'home') onShow(
 
 // ---------------------------------------------------------------- actions
 const ACT = {
+  garage: () => { closeSheet(); showGarage(); },
+  openCar: (el) => openCar(el.dataset.id),
+  addCar: () => addCarSheet(),
+  saveCar: () => saveCarSheet(),
+  removeCar: () => removeCar(),
+  autoOpen: (el) => { const on = store.get('autoOpen', '1') !== '1'; store.set('autoOpen', on ? '1' : '0'); el.classList.toggle('on', on); },
+  vinLookup: async () => { if (!VEH || !VEH.vin) return; VEH.src = 'vin'; const x = await lookupVehicle(VEH.vin, carId(VEH)); if (x) { VEH = Object.assign(VEH, x); saveVeh(VEH); hud(x.src === 'nhtsa' ? 'Filled in' : 'Couldn’t reach the VIN decoder', x.src === 'nhtsa' ? 'i-check' : 'i-info'); vehicleSheet(); renderHome(); } },
+  tab: (el) => { closeSheet(); selectTab(el.dataset.t); },
+  openSvc: (el) => { if (!VEH) return; svcSheet(el.dataset.id); },
+  addSvc: () => addSvcSheet(),
+  saveSvcItem: () => {
+    const n = $('#as-n').value.trim(); if (!n) { hud('Give it a name', 'i-info'); return; }
+    const d = svcLoad(VEH); d.items.push({ id: 'i' + Date.now().toString(36), n, mi: parseInt($('#as-mi').value, 10) || null, mo: parseInt($('#as-mo').value, 10) || null });
+    svcSave(); closeSheet(); renderService();
+  },
+  delSvc: (el) => alertBox({ title: 'Remove this item?', msg: 'Past visits stay in your history.', ok: 'Remove', dest: true, onOk: () => { const d = svcLoad(VEH); d.items = d.items.filter((x) => x.id !== el.dataset.id); svcSave(); closeSheet(); renderService(); renderHome(); } }),
+  logService: (el) => { if (!VEH) { hud('Pick a car in the Garage', 'i-info'); return; } logSheet(el.dataset.log || '', el.dataset.pre || ''); },
+  logJob: (el) => {
+    const dr = S.logDraft; if (!dr) return;
+    const id = el.dataset.id, i = dr.jobs.indexOf(id), on = i < 0;
+    if (on) dr.jobs.push(id); else dr.jobs.splice(i, 1);
+    el.setAttribute('aria-pressed', on); const c = el.querySelector('.chk'); c.className = 'chk' + (on ? ' on' : ''); c.innerHTML = on ? '<svg class="ic"><use href="#i-check"/></svg>' : '';
+  },
+  saveLog: () => saveLogSheet(),
+  delLog: (el) => alertBox({ title: 'Delete this visit?', ok: 'Delete', dest: true, onOk: () => { const d = svcLoad(VEH); d.log = d.log.filter((x) => x.id !== el.dataset.id); svcSave(); closeSheet(); renderService(); } }),
+  svcHistory: () => { const d = svcLoad(VEH); openSheet('Service History', '<div class="group">' + d.log.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).map(logRow).join('') + '</div>'); },
+  scanReceipt: () => scanReceipt(),
+  pumpPhoto: () => pumpPhoto(),
   vehicle: () => vehicleSheet(),
   pickPhoto: () => pickPhoto(),
   choosePic: (el) => {
@@ -2495,7 +3083,7 @@ const ACT = {
     saveVeh(VEH);
     vehicleSheet(); renderHome();
   },
-  removePhoto: () => { if (VEH) { store.set(photoKey(VEH.vin), ''); VEH.useOwn = true; saveVeh(VEH); vehicleSheet(); renderHome(); } },
+  removePhoto: () => { if (VEH) { store.set(photoKey(carId(VEH)), ''); VEH.useOwn = true; saveVeh(VEH); vehicleSheet(); renderHome(); } },
   setPaint: (el) => { if (!VEH) return; VEH.paint = el.dataset.c; saveVeh(VEH); vehicleSheet(); renderHome(); },
   newTrip: () => {
     if (NAT.on && S.mode !== 'demo') { try { nativePost({ op: 'trip', action: 'new' }); } catch (e) { /* ignore */ } hud('New trip started', 'i-pump'); return; }
@@ -2512,15 +3100,12 @@ const ACT = {
   toggleSwitch: (el) => el.classList.toggle('on'),
   kaToggle: () => { KA.on = !KA.on; store.set('keepAwake', KA.on ? '1' : '0'); keepAwake(); settings(); },
   lgToggle: () => { LG.on = !LG.on; store.set('lg.on', LG.on ? '1' : '0'); if (!LG.on) lgEnd(); else lgTick(true); settings(); },
-  lgSlot: (el) => {
-    const i = +el.dataset.i;
-    openSheet('Gauge ' + (i + 1), '<div class="group">' + Object.keys(LG_ITEMS).map((k) => '<button class="row tap" data-act="lgPick" data-i="' + i + '" data-k="' + k + '"><span class="grow">' + LG_ITEMS[k].n + '</span>' +
-      (LG.keys[i] === k ? '<svg class="ic" style="color:var(--blueT)"><use href="#i-check"/></svg>' : '') + '</button>').join('') + '</div>');
-  },
+  lgPicker: () => lgPicker(),
   lgPick: (el) => {
-    const i = +el.dataset.i, k = el.dataset.k, j = LG.keys.indexOf(k);
-    if (j >= 0 && j !== i) LG.keys[j] = LG.keys[i];   // swap if it's already in another slot
-    LG.keys[i] = k; store.set('lg.keys', LG.keys.join(',')); lgTick(true); settings();
+    const k = el.dataset.k, i = LG.keys.indexOf(k);
+    if (i >= 0) { if (LG.keys.length === 1) { hud('Keep at least one', 'i-info'); return; } LG.keys.splice(i, 1); }
+    else { if (LG.keys.length >= LG_MAX) { hud('Up to ' + LG_MAX + '. Remove one first.', 'i-info'); return; } LG.keys.push(k); }
+    store.set('lg.keys', LG.keys.join(',')); lgTick(true); lgPicker();
   },
   connect: () => { closeSheet(); connect(false); },
   demo: () => { closeSheet(); connect(true); },
@@ -2607,13 +3192,19 @@ document.addEventListener('click', (e) => {
 // ---------------------------------------------------------------- start
 applyTheme();
 segSet('live', S.liveMode); ['gauges', 'list', 'graph'].forEach((m) => $('#p-' + m).classList.toggle('on', m === S.liveMode));
-(function () { const lv = store.get('lastVin', ''); if (lv) VEH = loadVeh(lv); loadFuel(lv || 'none'); hlLoad(lv); })();
+(function () {
+  // first time with the Garage: the car you already had becomes its first car
+  const lv = store.get('lastVin', '');
+  if (store.get('garage', null) === null) garageSave(lv && loadVeh(lv) ? [lv] : []);
+  const ids = garageIds(), id = ids.includes(store.get('car', '')) ? store.get('car', '') : ids[0] || '';
+  if (id) { S.car = id; VEH = loadVeh(id); }
+  loadFuel(id || 'none'); hlLoad(id || 'none');
+})();
 alLoad(); recsLoad();
 renderHome();
 showStack();   // opens the tab used last time
+showGarage(true);   // the Garage is the first screen; connecting opens the car it finds
 document.addEventListener('input', (e) => { if (e.target.id === 'dtcq') renderDtcResults(); });
-if (!navigator.bluetooth && !NativeTransport.available()) {
-  $('.foot').innerHTML = 'Bluetooth isn’t available in this browser. Open this page in <b>Bluefy</b> to connect an adapter. The demo works anywhere.';
-}
-window.__scanner = { S, D, H, HT, F, HL, AL, KA, getRECS: () => RECS, getB: () => B, odoCheck, refMPG, connect, push, pop, selectTab, ACT, getVEH: () => VEH };
+if (!navigator.bluetooth && !NativeTransport.available()) S.noBt = true;
+window.__scanner = { S, D, H, HT, F, HL, AL, KA, G, getRECS: () => RECS, getB: () => B, odoCheck, refMPG, connect, push, pop, selectTab, ACT, getVEH: () => VEH, parsePump, parseReceiptTotal, odoNow, svcStatus, showGarage, hideGarage, LG };
 })();
