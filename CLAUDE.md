@@ -69,6 +69,8 @@ docs/NATIVE_APP.md   iPhone app architecture, device testing checklist, iOS limi
 - Push to `main` and two things happen: GitHub Pages updates the Bluefy URL
   (https://stephenpstrickland-creator.github.io/Scanner/, cached up to ~10 min), and Actions builds
   https://github.com/stephenpstrickland-creator/Scanner/releases/download/latest/Scanner.ipa
+- **Mac runners busy?** `.github/workflows/publish.yml` (Actions tab, or REST dispatch) runs on Linux: `web_update`
+  drops this commit's index.html into the released apps (page-only changes), `run_id` publishes a passed build/* run.
 - **Swift can't be compiled on Windows.** After touching `ios/`, push to a `build/<name>` branch first: Actions runs
   `swift test`, builds both apps and checks their contents, but only `main` publishes the release
   (Scanner.ipa + ScannerBasic.ipa). A failed build leaves the previous release in place.

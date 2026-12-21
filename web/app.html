@@ -352,9 +352,17 @@ body.hasbar .content { padding-bottom: calc(176px + env(safe-area-inset-bottom, 
 .sheet .tip { background: var(--cell); }
 .foot { text-align: left; margin: 0 4px; }
 .pill.on { background: var(--blueFill); color: #fff; }
-.tabbar { grid-template-columns: repeat(5, minmax(0, 1fr)); left: 12px; right: 12px; }
-.tabbar button { font-size: 10.5px; }
-.tabbar .ic { width: 23px; height: 23px; }
+.tabbar { grid-template-columns: repeat(5, minmax(0, 1fr)); left: 0; right: 0; bottom: 0; height: auto; border-radius: 0; padding: 6px 8px calc(4px + env(safe-area-inset-bottom, 0px));
+  background: rgba(22,22,24,.94); border: 0; border-top: .5px solid #38383A; box-shadow: none; -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+html[data-theme="light"] .tabbar { background: rgba(249,249,251,.94); border: 0; border-top: .5px solid #D1D1D6; box-shadow: none; }
+.tabbar button, html[data-theme="light"] .tabbar button { min-height: 48px; border-radius: 0; gap: 3px; font-size: 10.5px; font-weight: 600; letter-spacing: .1px; color: var(--sec); }
+.tabbar button.on, html[data-theme="light"] .tabbar button.on { background: none; color: var(--blueT); }
+.tabbar .ic { width: 26px; height: 26px; stroke-width: 1.8; }
+.tabbar button.on .ic { stroke-width: 2.2; }
+.tbadge { top: 0; left: 56%; }
+.content { padding-bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
+body.hasbar .content { padding-bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
+.alertbar { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 .val.amber, .row .val.amber { color: var(--amberT); }
 .hhead { display: flex; align-items: center; gap: 2px; min-height: 44px; margin: -4px -6px 0; }
 .hhead .back { color: var(--blueT); }
