@@ -47,6 +47,7 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   // edit vehicle: pictures, color, body
   click('#carcard [data-act="vehicle"]'); await sleep(100); ok(/Edit Vehicle/.test(d.querySelector('#sh-t').textContent), 'edit vehicle sheet');
   ok(d.querySelectorAll('.ptile').length === 3, 'picture tiles');
+  ok(w.getComputedStyle(d.querySelector('.vprev')).flexShrink === '0' && w.getComputedStyle(d.querySelector('.ptiles')).flexShrink === '0', 'photo preview and tiles keep their size in the sheet');
   click('.ptile[data-k="1"]'); await sleep(50); ok(d.querySelector('.vprev img').src.endsWith('d.jpg'), 'choose photo 2');
   click('.ptile[data-k="art"]'); await sleep(50); ok(d.querySelector('.vprev .carsvg'), 'choose illustration');
   click('[data-act="setPaint"][data-c="#C21F32"]'); await sleep(50); ok(w.__scanner.getVEH().paint === '#C21F32', 'paint');
