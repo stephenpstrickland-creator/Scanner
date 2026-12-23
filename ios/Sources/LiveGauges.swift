@@ -19,7 +19,7 @@ final class LiveGauges {
     func update(vehicle: String, items: [GaugeText], alert: String, status: String) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = GaugeAttributes.ContentState(
-            items: items.map { GaugeAttributes.Item(label: $0.label, value: $0.value, unit: $0.unit, level: $0.level) },
+            items: items.map { GaugeAttributes.Item(label: $0.label, value: $0.value, unit: $0.unit, level: $0.level, stale: $0.stale ? true : nil) },
             alert: alert, status: status)
         let now = Date()
         if state == last && now.timeIntervalSince(lastSent) < 30 { return }   // nothing changed

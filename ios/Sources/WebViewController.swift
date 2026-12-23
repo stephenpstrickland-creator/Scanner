@@ -100,13 +100,29 @@ final class WebViewController: UIViewController, WKScriptMessageHandler, WKNavig
             share(name: body["name"] as? String ?? "scan.csv", text: body["data"] as? String ?? "")
         case "theme":
             darkTheme = (body["value"] as? String) != "light"
-            let bg: UIColor = darkTheme ? .black : UIColor(red: 0.949, green: 0.949, blue: 0.969, alpha: 1)
+            // the page's own background (dark #0B0C0E, light #F1F1F0), so nothing flashes behind it
+            let bg: UIColor = darkTheme ? UIColor(red: 0.043, green: 0.047, blue: 0.055, alpha: 1) : UIColor(red: 0.945, green: 0.945, blue: 0.941, alpha: 1)
             webView.backgroundColor = bg
             webView.scrollView.backgroundColor = bg
             view.window?.backgroundColor = bg
             setNeedsStatusBarAppearanceUpdate()
+        case "haptic":
+            haptic(body["style"] as? String ?? "light")
         default:
             break
+        }
+    }
+
+    /// Feedback the page asks for: a tick when a tab or segment changes, a tap for a confirmed action,
+    /// success / warning / error for outcomes. Only these few; the page decides when.
+    private func haptic(_ style: String) {
+        switch style {
+        case "selection": UISelectionFeedbackGenerator().selectionChanged()
+        case "success": UINotificationFeedbackGenerator().notificationOccurred(.success)
+        case "warning": UINotificationFeedbackGenerator().notificationOccurred(.warning)
+        case "error": UINotificationFeedbackGenerator().notificationOccurred(.error)
+        case "soft": UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        default: UIImpactFeedbackGenerator(style: .light).impactOccurred()
         }
     }
 

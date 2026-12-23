@@ -8,3 +8,7 @@ ios/Gauges/Info.plist
 node_modules/
 ios/Generated/
 ios/.build/
+
+# the owner's 3D model stays on his phone, never in this public repo
+*.usdz
+*.scannermodel

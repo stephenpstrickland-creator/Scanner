@@ -39,6 +39,7 @@ struct GaugeText: Equatable {
     var value: String
     var unit: String
     var level: Int    // 0 normal, 1 caution, 2 warning
+    var stale = false // the reading is a few seconds old (shown dimmed); older than 15 s it's dropped and shows "—"
 }
 
 /// Gauge wording and warning rules. Keep in step with lgItem / lgAlert in web/app.js.
@@ -58,9 +59,14 @@ enum GaugeFormat {
         return m >= 60 ? "\(m / 60)h \(m % 60)m" : "\(m)m"
     }
 
-    static func items(_ cfg: GaugeConfig, raw: [String: Double], trip: TripState?, inst: Double?) -> [GaugeText] {
+    /// Seconds after which a reading counts as stale on the card.
+    static let staleAfter = 6.0
+
+    static func items(_ cfg: GaugeConfig, raw: [String: Double], trip: TripState?, inst: Double?, ages: [String: Double] = [:]) -> [GaugeText] {
         cfg.keys.enumerated().map { i, k in
-            item(k, label: i < cfg.labels.count ? cfg.labels[i] : (names[k] ?? k), cfg: cfg, raw: raw, trip: trip, inst: inst)
+            var it = item(k, label: i < cfg.labels.count ? cfg.labels[i] : (names[k] ?? k), cfg: cfg, raw: raw, trip: trip, inst: inst)
+            if let a = ages[k], a > staleAfter, it.value != "—" { it.stale = true }
+            return it
         }
     }
 
@@ -91,7 +97,7 @@ enum GaugeFormat {
         case "rpm":
             if let v = raw["rpm"] { it.value = v >= 1000 ? String(format: "%d,%03d", Int(v) / 1000, Int(v) % 1000) : String(Int(v)); it.unit = "rpm" }
         case "codes":
-            if let n = cfg.codes { it.value = String(n); it.level = n > 0 ? 1 : 0 }
+            if let n = cfg.codes { it.value = String(n) }   // a count is information: never colored (the alert line carries warnings)
         default:
             if let v = raw[k] { it.value = String(Int(v.rounded())); it.unit = "%" }
         }

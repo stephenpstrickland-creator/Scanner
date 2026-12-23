@@ -17,7 +17,7 @@ live gauges. Apple-style UI (SF fonts, grouped lists, sheets, dark/light).
 ## Layout
 ```
 web/            the app (single-page, vanilla JS, no framework, no bundler)
-  app.html      markup + CSS + SVG icons; placeholders /*__DB__*/ /*__CORE__*/ /*__HEALTH__*/ /*__APP__*/
+  app.html      markup + CSS + SVG icons; placeholders /*__THREE__*/ /*__DB__*/ /*__CORE__*/ /*__HEALTH__*/ /*__TRUCK3D__*/ /*__APP__*/
   core.js       transports (BleTransport = Web Bluetooth, NativeTransport = iPhone app bridge), SerialBase,
                 Elm (ELM327/STN command layer, OBD services, ISO-TP), AllSystems (UDS 0x19/0x14, KWP 0x18/0x13,
                 module addressing incl. Toyota 0x750 + extended address)
@@ -25,6 +25,11 @@ web/            the app (single-page, vanilla JS, no framework, no bundler)
                 findings (urgent / warn / watch) on sustained patterns: fuel trims, warm-up, charging, rear O2,
                 knock, idle, misfires, new pending codes. Takes timestamps from the caller so tests fast-forward.
   db.js         VEHICLE_DB (per-make modules, warnings, enhanced PIDs, DTC text) + DTC_GENERIC
+  truck3d.js    T3: the drag-to-turn 3D truck on Home (three.js). Loads the owner's .scannermodel from IndexedDB
+                (`scanner-3d`, flag `scanner.3d.<carId>`), studio lighting, soft ground shadow, draws only while
+                something moves, double-tap / Front view resets. Also makes a cropped still (`scanner.snap.<carId>`)
+                that Diagnose / Service / Trips / Garage / Edit Vehicle show.
+  vendor/three-lite.js  the parts of three.js r188 the viewer uses (MIT), bundled offline; rebuild notes in vendor/three-entry.js
   app.js        UI, screens, polling, vehicle card, fuel/MPG, CarPlay gauges feed, Drive Health glue, custom alerts,
                 charts (up to 3 readings, own scales, drag cursor) and recordings (search for the "// -----" markers).
                 Navigation: the Garage (#garage, first screen, one card per car) sits above a floating tab bar
@@ -38,9 +43,17 @@ web/            the app (single-page, vanilla JS, no framework, no bundler)
                 fuel/health/service keyed by the same id (`svc.<id>`). Odometer = last number entered + miles counted on drives
                 (`v.odo`, `odoTick`); the 2007 Tacoma doesn't report its odometer. Service intervals are editable general defaults.
                 Pump/receipt photos: `takePhoto` -> native op `ocr` (PhotoReader.swift, Vision, on device) -> `parsePump`.
-                Look: calm palette, big numbers, plain lists; color only for problems; no sentences on Home.
+                Look: warm graphite palette, flat panels with hairline edges; depth only on the truck stage and the
+                instrument faces. Live = machined tachometer (240° scale, no redline) + sector gauges (C-H, E-F, volts).
+                STATUS SYSTEM (don't drift from it): information (codes, counts, due dates, passed/ready) is plain text;
+                caution = ONE amber triangle (.sg.caution / .val.orange / .chip.orange) with normal-color words;
+                urgent = red octagon + red words, plus the Home banner and a compact banner on the other tabs.
+                `attention()` decides the level from existing logic only (readLevel, Drive Health, the MIL). Tab dots:
+                Diagnose = MIL on, Home = urgent. Gauge zones are neutral marks that light only while the needle is in
+                them. Charts use the series palette (--s1..--s7), never the status hues.
   build.py      concatenates everything into ../index.html
   sim_car.py    ELM327 + car simulator (stdin/stdout) used by the tests
+tools/model/convert.py  USDZ -> .scannermodel (see its header). The model file never goes in this repo.
   test_core.js  core.js against the simulator
   tests/        jsdom end-to-end tests (see Testing)
 index.html      GENERATED. GitHub Pages serves it (Bluefy URL) and the iOS build bundles it. Commit it.
@@ -90,6 +103,8 @@ docs/NATIVE_APP.md   iPhone app architecture, device testing checklist, iOS limi
 - `ios/EngineTests` (`swift test`, CI only): reply parsing, trip math (never fills gaps), gauge text
 - `tests/feat.js`: vehicle lookup/photos (mocked fetch), fuel & MPG, fill-ups, Edit Vehicle, pump photo and receipt parsing
 - `tests/demo.js`: demo mode in both themes, checks for page errors
+- `tests/design.js`: Home states (saved vs live, no stale numbers), the 3D model file check and per-car flag, number
+  tweening, tachometer/sector needles and zones, status system (one marker, urgent banner + dots), Reduce Motion, tokens
 - `tests/nav.js`: Garage first, add a car by hand, Service (overdue, one visit logs two jobs, odometer), five tabs,
   per-tab stacks, badge, offline code lookup, swipe back, sheet drag, remembered tab, demo keeps your car separate
 
@@ -104,7 +119,8 @@ Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, K
 3. **Try every notify/write channel.** If ATZ/ATI get no answer (`err.code === 'NOANSWER'`), RealBackend calls
    `nextChannel()` before giving up.
 4. **Native bridge contract** (page -> `nativePost({op, ...})`, app -> `window.__nativeBle.*`):
-   - ops: `connect` (answers at once if already linked), `write`, `disconnect` (stops logging + reconnecting), `ocr` {id, kind}
+   - ops: `connect` (answers at once if already linked), `write`, `disconnect` (stops logging + reconnecting), `ocr` {id, kind},
+     `haptic` {style: selection | light | soft | success | warning | error} (older builds ignore it)
      (answer: `window.__nativeOcr(id, {lines:[{t,x,y,w,h}], image})` or null),
      `lease` {on}, `readings` {v: {key: [value, ageMs]}, alert}, `config` {cfg: lgCfg + enabled, vin, sup, codes},
      `trip` {action: state | new | export | logging}, `fetch` (host allow-list), `share`, `theme`
@@ -115,13 +131,18 @@ Add a test with every fix. `window.__scanner` exposes `S, D, H, HT, F, HL, AL, K
    forwards readings). The page writes only while it holds the lease (`NativeTransport._write` waits for it;
    a hidden page never asks). When the app had the line it resets the adapter (`ATD...`), so `natRegrant` clears
    the page's cached module header. Background waits must stay short (iOS suspends an app with no Bluetooth
-   traffic). GaugeFormat.swift duplicates `lgItem` / `lgAlert`; keep them in sync. Bluefy and demo mode keep the
+   traffic). GaugeFormat.swift duplicates `lgItem` / `lgAlert`; keep them in sync. The Live Activity lays out
+   1 / 2 / 3 / 4 items as one value / two columns / three across (CarPlay: 2 + 1) / 2 x 2, dims readings older
+   than 6 s (`stale`) and says "Not updating" when iOS marks the card stale. Bluefy and demo mode keep the
    page's own trip math.
 6. **Scope is read-only diagnostics plus code clearing.** No resets, coding, adaptations or actuator tests.
    Clearing ABS on older Toyotas wipes the VSC zero-point (C1336), and the app warns about it.
 7. **Images:** don't bundle copyrighted photos (dealer/listing sites). Runtime sources only: NHTSA (public domain)
-   and Wikimedia Commons (credited), or the owner's own photo. A 3D truck model (MakerWorld) was tried and
-   dropped. Its license was never confirmed to allow redistribution, and this repo is public.
+   and Wikimedia Commons (credited), or the owner's own photo. The owner's 3D Tacoma (derived from a MakerWorld
+   model whose license was never confirmed) is used, but ONLY as a file he imports on his phone: never commit a
+   .usdz/.scannermodel or bake it into index.html or the iOS build, because this repo is public. In that USDZ the
+   wheel faces sit in the subset `Dark_Wheel_Recess`; convert.py draws it with the `Silver_Alloy` finish (silver
+   wheels, black tyres) and keeps wheels/tyres/body unreduced (reducing them made the tyres cover the faces).
 8. Units: internal values are metric (km/h, °C, kPa). `conv()` / `fmt()` handle display. MPG uses MAF
    (gal/h = MAF × 3600 / (14.7 × 2798.7)) or speed-density as a fallback.
 

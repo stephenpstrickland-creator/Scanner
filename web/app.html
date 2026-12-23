@@ -9,25 +9,52 @@
 <style>
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; overflow: hidden; }
+/* ---------- design tokens (Vehicle First / Precision Instrument). One place for every color.
+   surface = content lists and metrics; grouped = rows inside sheets; elevated = controls on surfaces;
+   soon / watch / urgent = the only colors for problems (orange / amber / red); action = blue. */
 html[data-theme="dark"] {
-  --bg: #000000; --card: #1C1C1E; --elev: #1C1C1E; --cell: #2C2C2E; --fill: #2C2C2E; --fill2: rgba(118,118,128,.24);
-  --label: #FFFFFF; --sec: #98989F; --sep: #38383A; --bar: rgba(22,22,24,.8); --chev: #5A5A5E; --amber: #E3B341; --amberT: #E3B341;
-  --segSel: #636366; --alert: rgba(44,44,46,.9);
-  --blue: #0A84FF; --blueT: #0A84FF; --blueFill: #0A84FF;
-  --green: #30D158; --greenT: #30D158; --red: #FF453A; --redT: #FF6961; --orange: #FF9F0A; --orangeT: #FF9F0A;
-  --yellow: #FFD60A; --teal: #40C8E0; --indigo: #5E5CE6; --pink: #FF375F;
-  --redChip: #3C2222; --greenChip: #15301D; --orangeChip: #3A2A12; --blueChip: #0F2236; --grayChip: #2C2C2E; --tipT: #D1D1D6;
+  --t-bg: #0B0C0E; --t-surface: #15171A; --t-grouped: #1C1E22; --t-elevated: #24272B; --t-sheet: #17191C;
+  --t-text: #F2F2F0; --t-text2: #A6A8AC; --t-text3: #85888D; --t-divider: #2A2C30; --t-action: #4C8FE8;
+  --t-soon: #F39237; --t-watch: #EDB93F; --t-urgent: #EF5B57; --t-track: #26292D; --t-ok: #49BE7E;
+  --t-glass: rgba(21,23,26,.86); --t-glassSolid: #15171A; --t-scrim: rgba(0,0,0,.55); --t-stage: #0E1116;
+  /* surfaces: a faint light from above and a hairline edge, so cards sit on the page instead of being cut out of it */
+  --t-card: #15171A; --t-cardEdge: rgba(255,255,255,.07); --t-cardHi: inset 0 1px 0 rgba(255,255,255,.03);
+  --t-cardShadow: 0 1px 0 rgba(0,0,0,.4); --t-tint: rgba(76,143,232,.13);
+  --t-cta: #2F74D6; --t-ctaShadow: inset 0 1px 0 rgba(255,255,255,.14);
+  --t-face: #1C1E22; --t-face2: #111214; --t-bezel1: #4A4D52; --t-bezel2: #151619; --t-ink: #B9BBBF; --t-ink2: #6F7277; --t-needle: #F4F2EC; --t-sweep: #6E9FD9; --t-lcd: #0C0D0F; --t-lcdEdge: rgba(255,255,255,.06);
+  --t-arcA: #2457F5; --t-arcB: #2F8FFF; --t-arcC: #7CD3FF; --t-glow: .22;
+  --wall1: #0B0C0E; --wall2: #18191C; --floor1: #1F2124; --floor2: #0B0C0E; --pool: rgba(255,255,250,.12); --grain: .06;
+  --bg: var(--t-bg); --card: var(--t-surface); --elev: var(--t-sheet); --cell: var(--t-grouped); --fill: var(--t-elevated); --fill2: rgba(158,166,178,.16);
+  --label: var(--t-text); --sec: var(--t-text2); --ter: var(--t-text3); --sep: var(--t-divider); --bar: var(--t-glass); --chev: #5C636D; --amber: var(--t-watch); --amberT: var(--t-watch);
+  --segSel: #4A505A; --alert: rgba(28,32,38,.96);
+  --blue: var(--t-action); --blueT: var(--t-action); --blueFill: #1F6FEA;
+  --green: var(--t-ok); --greenT: var(--t-ok); --red: var(--t-urgent); --redT: var(--t-urgent); --orange: var(--t-soon); --orangeT: var(--t-soon);
+  --yellow: var(--t-watch); --teal: #5AC8DA; --indigo: #8E8CF0; --pink: #FF6C8A;
+  --redChip: #3A1E21; --greenChip: #12301F; --orangeChip: #3A2612; --blueChip: #12253F; --grayChip: var(--t-grouped); --tipT: var(--t-text2);
 }
 html[data-theme="light"] {
-  --bg: #F2F2F7; --card: #FFFFFF; --elev: #F2F2F7; --cell: #FFFFFF; --fill: #E5E5EA; --fill2: rgba(118,118,128,.12);
-  --label: #000000; --sec: #6C6C70; --sep: #DCDCE0; --bar: rgba(249,249,249,.85); --chev: #C4C4C9; --amber: #8C6500; --amberT: #8C6500;
-  --segSel: #FFFFFF; --alert: rgba(242,242,247,.92);
-  --blue: #0064D2; --blueT: #0064D2; --blueFill: #0064D2;
-  --green: #248A3D; --greenT: #248A3D; --red: #D70015; --redT: #D70015; --orange: #C93400; --orangeT: #C93400;
-  --yellow: #FFCC00; --teal: #30B0C7; --indigo: #5856D6; --pink: #FF2D55;
-  --redChip: #FDE3E4; --greenChip: #DDF3E3; --orangeChip: #FDEBD7; --blueChip: #E3EEFB; --grayChip: #E5E5EA; --tipT: #3A3A3C;
+  --t-bg: #F1F1F0; --t-surface: #FFFFFF; --t-grouped: #F4F4F3; --t-elevated: #FFFFFF; --t-sheet: #FFFFFF;
+  --t-text: #141517; --t-text2: #5A5D62; --t-text3: #6E7176; --t-divider: #E2E2E0; --t-action: #1F66C9;
+  --t-soon: #B9560A; --t-watch: #8E6400; --t-urgent: #BF2A26; --t-track: #E4E4E2; --t-ok: #1E7E4A;
+  --t-glass: rgba(252,252,251,.88); --t-glassSolid: #FFFFFF; --t-scrim: rgba(10,16,26,.30); --t-stage: #E8ECF1;
+  --t-card: #FFFFFF; --t-cardEdge: rgba(20,21,23,.07); --t-cardHi: inset 0 0 0 transparent;
+  --t-cardShadow: 0 1px 2px rgba(20,21,23,.05); --t-tint: rgba(31,102,201,.09);
+  --t-cta: #1F66C9; --t-ctaShadow: inset 0 1px 0 rgba(255,255,255,.16);
+  --t-face: #FFFFFF; --t-face2: #EEEEEC; --t-bezel1: #FFFFFF; --t-bezel2: #BDBEBF; --t-arcA: #0A4FD8; --t-arcB: #1677F5; --t-arcC: #3DB3FF; --t-glow: .10; --t-ink: #3E4146; --t-ink2: #A2A4A8; --t-needle: #1B1C1F; --t-sweep: #3B78C8; --t-lcd: #F3F3F1; --t-lcdEdge: rgba(20,21,23,.08);
+  --wall1: #F1F1F0; --wall2: #E4E4E2; --floor1: #EBEBE9; --floor2: #F1F1F0; --pool: rgba(255,255,255,.95); --grain: .05;
+  --bg: var(--t-bg); --card: var(--t-surface); --elev: var(--t-sheet); --cell: var(--t-grouped); --fill: var(--t-grouped); --fill2: rgba(86,96,112,.12);
+  --label: var(--t-text); --sec: var(--t-text2); --ter: var(--t-text3); --sep: var(--t-divider); --bar: var(--t-glass); --chev: #B0B7C1; --amber: var(--t-watch); --amberT: var(--t-watch);
+  --segSel: #FFFFFF; --alert: rgba(250,251,252,.96);
+  --blue: var(--t-action); --blueT: var(--t-action); --blueFill: var(--t-action);
+  --green: var(--t-ok); --greenT: var(--t-ok); --red: var(--t-urgent); --redT: var(--t-urgent); --orange: var(--t-soon); --orangeT: var(--t-soon);
+  --yellow: #C99700; --teal: #2A8FA3; --indigo: #5856D6; --pink: #D6264F;
+  --redChip: #FBE4E6; --greenChip: #DCF2E4; --orangeChip: #FDEBDB; --blueChip: #E1ECFC; --grayChip: var(--t-grouped); --tipT: var(--t-text2);
 }
-body { background: var(--bg); color: var(--label); font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; font-size: 17px; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; }
+/* spacing 4 8 12 16 20 24 32 40; radii: control 10, metric 14, list 16, hero 22, sheet 26 */
+:root { --sp-screen: 20px; --sp-section: 24px; --r-ctl: 10px; --r-metric: 14px; --r-list: 16px; --r-hero: 22px; --r-sheet: 26px;
+  --ease-out: cubic-bezier(.2,.8,.2,1); --ease-settle: cubic-bezier(.16,1,.3,1); }
+@media (max-width: 359px) { :root { --sp-screen: 16px; } }
+body { background: var(--bg); color: var(--label); font-family: -apple-system, BlinkMacSystemFont, system-ui, sans-serif; font-size: 17px; -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none; }
 button, input { font-family: inherit; }
 button { color: inherit; }
 .num { font-variant-numeric: tabular-nums; }
@@ -428,6 +455,358 @@ body.garageon .tabbar { transform: translateY(160%); opacity: 0; pointer-events:
 .chk .ic { width: 14px; height: 14px; stroke-width: 3.4; }
 .thumb { width: 44px; height: 44px; border-radius: 8px; object-fit: cover; background: var(--fill); flex-shrink: 0; }
 .shot { width: 100%; max-height: 220px; object-fit: cover; border-radius: 12px; display: block; flex-shrink: 0; background: var(--fill); }
+
+/* =================== design system v2 (Vehicle First / Precision Instrument) =================== */
+.content { padding-left: var(--sp-screen); padding-right: var(--sp-screen); padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px)); gap: 12px; }
+.group { border-radius: var(--r-list); }
+.row { min-height: 52px; padding: 8px 16px; font-size: 17px; font-weight: 500; }
+.row .val { font-weight: 400; }
+.row .sub { font-weight: 400; }
+.row.act, .row.dest { font-weight: 500; }
+.cap, .sheet .cap { font-size: 21px; font-weight: 600; letter-spacing: -.2px; padding: 0 2px; margin: 12px 0 -2px; }
+.btn { border-radius: var(--r-metric); font-weight: 600; }
+.tap { transition: transform .13s var(--ease-out), opacity .13s var(--ease-out); }
+.tap:active { transform: scale(.98); opacity: 1; }
+.row.tap:active, .group .tap:active { transform: none; background: var(--fill2); }
+.hhead { margin: -4px -8px 0; }
+.htitle { padding: 0; }
+.htitle h1 { font-size: 34px; letter-spacing: -.4px; }
+.hsub { padding: 0; }
+/* tab bar: one floating glass capsule; the selected pill slides under the icons */
+.tabbar { left: 12px; right: 12px; bottom: calc(8px + env(safe-area-inset-bottom, 0px)); padding: 6px; border-radius: 999px; border: .5px solid var(--sep);
+  background: var(--t-glass); -webkit-backdrop-filter: blur(16px) saturate(160%); backdrop-filter: blur(16px) saturate(160%); box-shadow: 0 6px 24px rgba(0,0,0,.18); }
+html[data-theme="light"] .tabbar { background: var(--t-glass); border: .5px solid var(--sep); border-top: .5px solid var(--sep); box-shadow: 0 6px 24px rgba(20,24,30,.10); }
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .tabbar, html[data-theme="light"] .tabbar { background: var(--t-glassSolid); } }
+@media (prefers-reduced-transparency: reduce) { .tabbar, html[data-theme="light"] .tabbar { background: var(--t-glassSolid); -webkit-backdrop-filter: none; backdrop-filter: none; } }
+.tabbar button, html[data-theme="light"] .tabbar button { position: relative; z-index: 1; min-height: 52px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--sec); background: none; }
+.tabbar button.on, html[data-theme="light"] .tabbar button.on { color: var(--blueT); background: none; }
+.tabbar .ic { width: 25px; height: 25px; stroke-width: 1.9; }
+.tabsel { position: absolute; z-index: 0; top: 6px; bottom: 6px; left: 6px; width: calc((100% - 12px) / 5); border-radius: 999px; background: var(--fill2);
+  transform: translateX(calc(var(--tabi, 0) * 100%)); transition: transform .26s var(--ease-out); pointer-events: none; }
+.tbadge { top: 2px; }
+/* tab change: the new tab fades in and settles 2px; the old one fades out underneath */
+.view.tabin { animation: tabIn .14s var(--ease-out); }
+.view.tabout { transform: none !important; filter: none !important; z-index: 0 !important; opacity: 0; transition: opacity .08s linear !important; }
+@keyframes tabIn { from { opacity: 0; transform: translateY(2px); } to { opacity: 1; transform: none; } }
+/* sheets: solid, 26px corners, rise 24px and settle; close is a short fade back down */
+.sheet { border-radius: var(--r-sheet) var(--r-sheet) 0 0; background: var(--t-sheet); box-shadow: 0 -4px 24px rgba(0,0,0,.18);
+  transform: translateY(24px); opacity: 0; visibility: hidden; transition: transform .22s var(--ease-out), opacity .22s var(--ease-out), visibility 0s linear .22s; }
+.sheet.on { transform: none; opacity: 1; visibility: visible; transition: none; animation: sheetIn .38s var(--ease-settle); }
+@keyframes sheetIn { from { transform: translateY(24px); opacity: .9; } to { transform: none; opacity: 1; } }
+html[data-theme="dark"] .sheet { --sec: var(--t-text2); }
+.scrim { background: var(--t-scrim); }
+.sheet .group, .sheet .ff div, .sheet .causes, .sheet .tip { background: var(--cell); }
+html[data-theme="light"] .sheet .group, html[data-theme="light"] .sheet .causes, html[data-theme="light"] .sheet .tip { background: var(--t-grouped); }
+/* live numbers: the new value rises 3px into place (coalesced: at most one every 300 ms) */
+.tickA { animation: tickA .14s var(--ease-out); } .tickB { animation: tickB .14s var(--ease-out); }
+@keyframes tickA { from { opacity: .35; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+@keyframes tickB { from { opacity: .35; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+.readv, .mval b, .tachv, .instv b { display: inline-block; }
+/* success / new warning / failed action */
+.pop { animation: pop .24s var(--ease-out); }
+@keyframes pop { 0% { opacity: 0; transform: scale(.75); } 60% { opacity: 1; transform: scale(1.08); } 100% { transform: none; } }
+.nudge { animation: nudge .16s linear; }
+@keyframes nudge { 0%, 100% { transform: none; } 25% { transform: translateX(-3px); } 55% { transform: translateX(2px); } 80% { transform: translateX(-1px); } }
+.newwarn { animation: newwarn .22s var(--ease-out); }
+@keyframes newwarn { 0%, 100% { transform: none; } 50% { transform: translateY(-2px) scale(1.08); } }
+
+/* =================== v4: rugged refinement =================== */
+/* One surface for every panel: flat, a hairline edge. Depth is kept for the places it means something:
+   the vehicle stage and the instrument faces. */
+.content { gap: 14px; }
+.group, .card3 { background: var(--t-card); border: 1px solid var(--t-cardEdge); box-shadow: var(--t-cardShadow); border-radius: 16px; }
+.cap, .sheet .cap { font-size: 20px; font-weight: 650; letter-spacing: -.3px; margin: 16px 0 -4px; }
+.num, .hm-odo b, .htile b, .lv-win b, .sect b { font-variant-numeric: tabular-nums; }
+.cta { display: flex; align-items: center; justify-content: center; gap: 9px; width: 100%; height: 52px; flex-shrink: 0; border: 0; border-radius: 14px;
+  background: var(--t-cta); box-shadow: var(--t-ctaShadow); color: #fff; font: inherit; font-size: 17px; font-weight: 600; letter-spacing: -.1px; cursor: pointer; }
+.cta .ic { width: 20px; height: 20px; stroke-width: 2; }
+.cta:active { filter: brightness(.93); }
+.linkbtn { border: 0; background: none; color: var(--blueT); font: inherit; font-size: 16px; font-weight: 500; padding: 6px; align-self: center; cursor: pointer; }
+/* status: a small lamp and a word, no capsule */
+.hm-chips { display: flex; align-items: center; flex-wrap: wrap; gap: 0 14px; margin-top: 8px; font-size: 14px; color: var(--sec); }
+.lamp { display: inline-flex; align-items: center; gap: 7px; border: 0; background: none; padding: 4px 0; color: inherit; font: inherit; font-weight: 500; white-space: nowrap; cursor: pointer; }
+.lamp .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ter); flex-shrink: 0; }
+.lamp.live { color: var(--label); } .lamp.live .dot { background: var(--t-ok); box-shadow: 0 0 0 2.5px color-mix(in srgb, var(--t-ok) 20%, transparent); }
+.lamp.conn .dot { background: var(--orange); } .lamp.demo .dot { background: var(--blueT); }
+.lamp .ic { width: 16px; height: 16px; stroke-width: 1.9; color: var(--ter); }
+#h-eng::before { content: ''; width: 1px; height: 14px; background: var(--sep); margin-right: 7px; }
+
+/* ---------- Home: the truck in a studio ---------- */
+.hm-stage { position: relative; margin: -2px calc(-1 * var(--sp-screen)) 0; height: clamp(320px, 45vh, 400px); flex-shrink: 0; overflow: hidden; }
+/* a seamless studio cyclorama: wall falls into floor, a pool of light where the truck stands, fine grain so it reads as a surface */
+.hm-land { position: absolute; inset: 0;
+  background:
+    radial-gradient(ellipse 62% 22% at 50% 80%, var(--pool), transparent 72%),
+    linear-gradient(to bottom, var(--wall1) 0%, var(--wall2) 50%, var(--floor1) 66%, var(--floor2) 100%); }
+.hm-land::after { content: ''; position: absolute; inset: 0; opacity: var(--grain); mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.hm-land::before { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 18%; background: linear-gradient(to bottom, transparent, var(--bg)); z-index: 1; }
+.hm-id { position: absolute; z-index: 2; left: var(--sp-screen); right: var(--sp-screen); top: 0; display: flex; flex-direction: column; gap: 1px; pointer-events: none; }
+.hm-id > * { pointer-events: auto; }
+.hm-name { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.hm-name h1 { margin: 0; font-size: 38px; font-weight: 650; letter-spacing: -1px; line-height: 1.1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-name .iconbtn { flex-shrink: 0; color: var(--ter); }
+.hm-sub { font-size: 16px; color: var(--sec); font-weight: 500; }
+.hm-view { position: absolute; z-index: 1; left: 0; right: 0; top: 100px; bottom: 0; }
+.hm-view .t3canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .45s var(--ease-out); cursor: grab; }
+.hm-view.t3on .t3canvas { opacity: 1; }
+.hm-view.t3loading::after { content: ''; position: absolute; left: 50%; top: 52%; width: 24px; height: 24px; margin: -12px; border-radius: 50%;
+  border: 2px solid var(--fill2); border-top-color: var(--sec); animation: rot .9s linear infinite; }
+.hm-view .carphoto { position: absolute; left: 0; right: 0; bottom: 6%; width: 100%; height: 86%; object-fit: contain; }
+.hm-view .carphoto.fill { inset: 0; height: 100%; object-fit: cover; -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 18%, #000 70%, transparent); mask-image: linear-gradient(to bottom, transparent 0, #000 18%, #000 70%, transparent); }
+.hm-view .credit { position: absolute; right: var(--sp-screen); bottom: 4px; font-size: 10px; color: var(--ter); }
+.hm-empty { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; color: var(--ter); }
+.hm-empty .ic { width: 60px; height: 60px; stroke-width: 1.1; opacity: .7; }
+.hm-reset { position: absolute; z-index: 3; right: var(--sp-screen); bottom: 12px; height: 34px; padding: 0 12px; border-radius: 17px; border: 1px solid var(--t-cardEdge);
+  background: var(--t-glass); -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); color: var(--label); font: inherit; font-size: 13px; font-weight: 600;
+  display: flex; align-items: center; gap: 6px; opacity: 0; transform: translateY(4px); pointer-events: none; transition: opacity .2s var(--ease-out), transform .2s var(--ease-out); cursor: pointer; }
+.hm-reset.on { opacity: 1; transform: none; pointer-events: auto; }
+.hm-reset .ic { width: 17px; height: 17px; stroke-width: 2; }
+.hm-odo { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: -8px; flex-shrink: 0; }
+.hm-odo .odo { border: 0; background: none; padding: 0; font: inherit; color: var(--label); cursor: pointer; display: flex; align-items: baseline; gap: 5px; }
+.hm-odo .odo b { font-size: 30px; font-weight: 600; letter-spacing: -.8px; }
+.hm-odo .odo small { font-size: 15px; font-weight: 500; color: var(--sec); }
+.hm-odo .odo .add { font-size: 17px; font-weight: 550; color: var(--blueT); }
+.codechip { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px 0 10px; border-radius: 10px; border: 0; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer;
+  background: var(--orangeChip); color: var(--orangeT); }
+.codechip .ic { width: 17px; height: 17px; stroke-width: 2.1; }
+.codechip.ok { background: var(--greenChip); color: var(--greenT); }
+/* readings: one panel, three readouts side by side; fuel level runs underneath */
+.htiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--t-card); border: 1px solid var(--t-cardEdge); box-shadow: var(--t-cardShadow); border-radius: 16px; flex-shrink: 0; overflow: hidden; }
+.htile { position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-areas: 'i l' 'v v'; align-items: center; column-gap: 5px; row-gap: 6px; min-width: 0; padding: 14px 10px 13px 12px;
+  border: 0; border-left: 1px solid var(--sep); background: none; color: var(--label); font: inherit; text-align: left; cursor: pointer; }
+.htile:first-child { border-left: 0; }
+.htile > .ic { grid-area: i; width: 15px; height: 15px; stroke-width: 1.9; color: var(--ter); }
+.htile > span { grid-area: l; font-size: 13px; font-weight: 500; color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.htile b { grid-area: v; font-size: 28px; font-weight: 600; letter-spacing: -.8px; line-height: 1; white-space: nowrap; }
+.htile b small { font-size: 14px; font-weight: 500; color: var(--sec); letter-spacing: 0; margin-left: 2px; }
+.htile.orange b { color: var(--orangeT); } .htile.red b { color: var(--redT); } .htile.amber b { color: var(--amberT); }
+.htile.orange > .ic { color: var(--orangeT); } .htile.red > .ic { color: var(--redT); }
+.levelbar { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 12px 14px 13px; border: 0; border-top: 1px solid var(--sep); background: none; color: var(--label); font: inherit; width: 100%; cursor: pointer; }
+.levelbar > .ic { width: 16px; height: 16px; stroke-width: 1.9; color: var(--ter); flex-shrink: 0; }
+.levelbar > span.lb { font-size: 13px; color: var(--sec); font-weight: 500; }
+.levelbar .scale { flex: 1; position: relative; height: 18px; }
+.levelbar .trk { position: absolute; left: 0; right: 0; top: 4px; height: 6px; border-radius: 3px; background: var(--t-track); overflow: hidden; }
+.levelbar .trk i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 3px; background: var(--label); opacity: .82; transition: width .6s var(--ease-settle); }
+.levelbar .trk i.low { background: var(--orange); opacity: 1; }
+.levelbar .ef { position: absolute; left: 0; right: 0; top: 12px; display: flex; justify-content: space-between; font-size: 9.5px; font-weight: 600; color: var(--ter); line-height: 1; }
+.levelbar b { font-size: 17px; font-weight: 600; min-width: 44px; text-align: right; }
+.levelbar b small { font-size: 12px; font-weight: 500; color: var(--sec); margin-left: 1px; }
+/* the two ways into the truck's records: one panel, two halves */
+.duo { display: flex; flex-direction: column; background: var(--t-card); border: 1px solid var(--t-cardEdge); box-shadow: var(--t-cardShadow); border-radius: 16px; flex-shrink: 0; overflow: hidden; }
+.duo button { display: grid; grid-template-columns: auto 1fr auto; grid-template-areas: 'i t c' 'i s c'; column-gap: 13px; row-gap: 1px; align-items: center; min-height: 64px; padding: 11px 14px; border: 0; border-top: 1px solid var(--sep);
+  background: none; color: var(--label); font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.duo button:first-child { border-top: 0; }
+.duo .bubble { grid-area: i; width: 36px; height: 36px; border-radius: 10px; display: flex; align-items: center; justify-content: center; background: var(--fill2); color: var(--label); }
+.duo .bubble .ic { width: 19px; height: 19px; stroke-width: 1.9; }
+.duo b { grid-area: t; font-size: 16.5px; font-weight: 600; letter-spacing: -.2px; }
+.duo span.s { grid-area: s; font-size: 14px; color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.duo span.s.orange { color: var(--orangeT); } .duo span.s.amber { color: var(--amberT); }
+.duo .chev { grid-area: c; width: 15px; height: 15px; color: var(--chev); stroke-width: 2.4; }
+.issues .row { min-height: 60px; }
+.issues .row .grow > b { font-size: 16.5px; font-weight: 600; display: flex; align-items: center; }
+.issues .row .grow > span { font-size: 14px; color: var(--sec); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.issues .row .rowic { color: var(--ter); }
+.row .rowic { width: 21px; height: 21px; stroke-width: 1.8; color: var(--sec); flex-shrink: 0; }
+.econ { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px 14px; border-radius: 16px; border: 1px solid var(--t-cardEdge); background: var(--t-card);
+  box-shadow: var(--t-cardShadow); width: 100%; font: inherit; color: var(--label); text-align: left; cursor: pointer; flex-shrink: 0; }
+.econ .top { display: flex; align-items: baseline; justify-content: space-between; width: 100%; }
+.econ .top span { font-size: 15px; font-weight: 600; }
+.econ .top em { font-style: normal; font-size: 13px; color: var(--sec); }
+.econ .mid { display: flex; align-items: flex-end; gap: 14px; width: 100%; }
+.econ b { font-size: 40px; font-weight: 600; letter-spacing: -1.2px; line-height: 1; }
+.econ b small { font-size: 15px; font-weight: 500; color: var(--sec); margin-left: 4px; letter-spacing: 0; }
+.econ svg { flex: 1; height: 52px; overflow: visible; }
+.spark { fill: none; stroke: var(--blueT); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.spark-area { stroke: none; }
+.spark-dot { fill: var(--blueT); stroke: var(--t-surface); stroke-width: 2; }
+
+/* ---------- Live: the instrument panel ---------- */
+.lv-head { display: flex; flex-direction: column; gap: 1px; }
+.lv-head h1 { margin: 0; font-size: 34px; font-weight: 650; letter-spacing: -.8px; }
+.lv-head .sub { font-size: 15px; color: var(--sec); font-weight: 500; }
+.lv-cluster { position: relative; display: flex; flex-direction: column; align-items: center; gap: 12px; flex-shrink: 0; }
+.lv-tach { position: relative; width: min(84vw, 324px); aspect-ratio: 1; border: 0; background: none; padding: 0; color: var(--label); cursor: pointer; }
+.lv-tach svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.lv-tach .well { fill: var(--t-face2); }
+.lv-tach .bezel { fill: none; stroke: url(#tg-bezel); stroke-width: 2.5; }
+.lv-tach .face { fill: url(#tg-face); }
+.lv-tach .ring2 { fill: none; stroke: var(--t-lcdEdge); stroke-width: 1; }
+.lv-tach .trk { fill: none; stroke: var(--t-track); stroke-width: 4; }
+.lv-tach .val { fill: none; stroke: var(--t-sweep); stroke-width: 4; transition: stroke-dashoffset .5s var(--ease-settle); }
+.lv-tach .tk { stroke: var(--t-ink2); stroke-width: 1.2; }
+.lv-tach .tk.md { stroke: var(--t-ink2); stroke-width: 1.6; }
+.lv-tach .tk.mj { stroke: var(--t-ink); stroke-width: 2.6; }
+.lv-tach .tl { fill: var(--t-ink); font-size: 17px; font-weight: 600; text-anchor: middle; dominant-baseline: central; font-variant-numeric: tabular-nums; }
+.lv-tach .unit { fill: var(--t-ink2); font-size: 10.5px; font-weight: 600; text-anchor: middle; letter-spacing: .3px; }
+.lv-tach .tip { transition: transform .5s var(--ease-settle); transform-origin: 150px 150px; }
+.lv-tach .needle { fill: var(--t-needle); }
+.lv-tach .nshade { fill: rgba(0,0,0,.35); }
+.lv-tach .hub { fill: url(#tg-hub); stroke: rgba(0,0,0,.35); stroke-width: .8; }
+.lv-tach .hubc { fill: var(--t-face2); }
+.lv-tach .win { fill: var(--t-lcd); stroke: var(--t-lcdEdge); stroke-width: 1; }
+.lv-tach.warn .needle { fill: var(--orange); }
+.lv-tach.off .tip, .lv-tach.off .val { opacity: .0; }
+.lv-win { position: absolute; left: 50%; top: 68%; width: 53.33%; height: 20%; transform: translateX(-50%); display: grid; grid-template-columns: 1.3fr 1px 1fr; align-items: center; pointer-events: none; }
+.lv-win > i { height: 62%; background: var(--sep); }
+.lv-win > span { display: flex; flex-direction: column; align-items: center; line-height: 1; gap: 3px; }
+.lv-win b { font-size: clamp(27px, 9.6vw, 37px); font-weight: 650; letter-spacing: -1px; }
+.lv-win small { font-size: 11px; font-weight: 650; color: var(--sec); letter-spacing: .5px; }
+/* coolant, fuel and battery: truck-style sector gauges in one panel */
+.sects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; background: var(--t-card); border: 1px solid var(--t-cardEdge); box-shadow: var(--t-cardShadow); border-radius: 16px; overflow: hidden; }
+.sect { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 6px 12px; border: 0; border-left: 1px solid var(--sep); background: none; color: var(--label); font: inherit; cursor: pointer; min-width: 0; }
+.sect:first-child { border-left: 0; }
+.sect svg { width: 100%; max-width: 112px; height: auto; overflow: visible; }
+.sect .st { fill: none; stroke: var(--t-track); stroke-width: 3; }
+.sect .sz { fill: none; stroke-width: 3; stroke: var(--t-ink2); opacity: .55; }
+.sect .sz.hot.orange { stroke: var(--orange); opacity: 1; } .sect .sz.hot.red { stroke: var(--red); opacity: 1; }
+.sect .stk { stroke: var(--t-ink2); stroke-width: 1.3; } .sect .stk.mj { stroke: var(--t-ink); stroke-width: 1.8; }
+.sect .sl { fill: var(--t-ink2); font-size: 9.5px; font-weight: 650; text-anchor: middle; }
+.sect .sn { transition: transform .5s var(--ease-settle); }
+.sect .sn path { fill: var(--t-needle); } .sect .sp { fill: var(--t-ink); }
+.sect.off .sn { opacity: 0; }
+.sect.orange .sn path { fill: var(--orange); } .sect.red .sn path { fill: var(--red); }
+.sect b { font-size: 21px; font-weight: 600; letter-spacing: -.5px; margin-top: -2px; }
+.sect b small { font-size: 12px; font-weight: 500; color: var(--sec); margin-left: 1px; letter-spacing: 0; }
+.sect > span { font-size: 12.5px; color: var(--sec); font-weight: 500; }
+.sect.orange b { color: var(--orangeT); } .sect.red b { color: var(--redT); }
+/* engine load, throttle, fuel trim: linear scales with marks and a pointer */
+.minis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 13px 0 12px; flex-shrink: 0; }
+.lvm { display: flex; flex-direction: column; gap: 6px; padding: 0 14px; border: 0; border-left: 1px solid var(--sep); background: none; font: inherit; color: var(--label); text-align: left; cursor: pointer; min-width: 0; }
+.lvm:first-child { border-left: 0; }
+.lvm > span { font-size: 12.5px; color: var(--sec); font-weight: 500; }
+.lvm b { font-size: 21px; font-weight: 600; letter-spacing: -.5px; font-variant-numeric: tabular-nums; }
+.lvm b small { font-size: 12px; color: var(--sec); font-weight: 500; margin-left: 1px; }
+.lvm .mb { position: relative; height: 12px; }
+.lvm .mb::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 4px; border-radius: 2px; background: var(--t-track); }
+.lvm .mb::after { content: ''; position: absolute; left: 0; right: 0; top: 6px; height: 5px;
+  background: linear-gradient(90deg, var(--t-ink2) 1px, transparent 1px) 0 0 / 25% 100% repeat-x, linear-gradient(90deg, transparent calc(100% - 1px), var(--t-ink2) 0); opacity: .7; }
+.lvm .mb i { position: absolute; top: 0; height: 4px; left: 0; border-radius: 2px; background: var(--t-sweep); transition: width .5s var(--ease-settle), left .5s var(--ease-settle); }
+.lvm .mb.bi i { background: var(--sec); }
+.lvm .mb.bi::after { background: linear-gradient(90deg, var(--t-ink2) 1px, transparent 1px) 0 0 / 50% 100% repeat-x, linear-gradient(90deg, transparent calc(100% - 1px), var(--t-ink2) 0); }
+.lvm.orange b { color: var(--orangeT); }
+.acts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); background: var(--t-card); border: 1px solid var(--t-cardEdge); box-shadow: var(--t-cardShadow); border-radius: 16px; overflow: hidden; flex-shrink: 0; }
+.acts button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; height: 76px; border: 0; border-left: 1px solid var(--sep); background: none;
+  color: var(--label); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; min-width: 0; }
+.acts button:first-child { border-left: 0; }
+.acts .ic { width: 22px; height: 22px; stroke-width: 1.9; color: var(--blueT); }
+.acts button.recon, .acts button.recon .ic { color: var(--redT); }
+.acts small { display: block; font-size: 11.5px; color: var(--sec); font-weight: 500; margin-top: -3px; }
+/* tab bar: quiet glass, neutral selection */
+.tabbar { border: 1px solid var(--t-cardEdge); box-shadow: 0 8px 24px -12px rgba(0,0,0,.6); }
+html[data-theme="light"] .tabbar { border: 1px solid var(--t-cardEdge); box-shadow: 0 8px 24px -14px rgba(20,21,23,.28); }
+.tabsel { background: var(--fill2); }
+
+/* ---------- Diagnose, Service, Trips ---------- */
+.pghead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; flex-shrink: 0; margin-top: -4px; }
+.pghead h1 { margin: 0; font-size: 34px; font-weight: 650; letter-spacing: -.8px; line-height: 1.1; }
+.pghead .sub { font-size: 15px; color: var(--sec); font-weight: 500; margin-top: 2px; }
+.pghead .vpic { width: min(42vw, 176px); height: auto; display: block; margin: 0 -6px -6px 0; }
+.pghead .vpic.photo { border-radius: 12px; aspect-ratio: 16 / 10; object-fit: cover; width: min(34vw, 140px); margin: 0; }
+#v-diag .homehead { display: none; }
+#v-diag .search { background: var(--t-card); border: 1px solid var(--t-cardEdge); height: 46px; border-radius: 14px; padding: 0 14px; }
+.btnrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; flex-shrink: 0; }
+.btnrow .cta { height: 50px; font-size: 16px; }
+.cta.ghost { background: var(--t-card); color: var(--label); border: 1px solid var(--t-cardEdge); box-shadow: var(--t-cardShadow); }
+.cta.ghost .ic { color: var(--sec); }
+.caprow { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin: 16px 0 -4px; }
+.caprow .cap { margin: 0; }
+.caprow .linkbtn { padding: 0 2px; font-size: 15px; }
+.row .sub2 { display: block; font-size: 13.5px; color: var(--sec); font-weight: 400; margin-top: 1px; }
+.row.two .grow > b .sg { margin-right: 7px; }
+/* Service: the truck's card */
+.svhero { display: flex; flex-direction: column; padding: 0; overflow: hidden; flex-shrink: 0; }
+.svhero .top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding: 14px 4px 0 16px; min-height: 112px; }
+.svhero .top b { display: block; font-size: 24px; font-weight: 650; letter-spacing: -.5px; }
+.svhero .top span { display: block; font-size: 14.5px; color: var(--sec); line-height: 1.35; }
+.svhero .top .vpic { width: min(48vw, 196px); height: auto; display: block; }
+.svhero .bot { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid var(--sep); }
+.svhero .bot button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 13px 16px 14px; border: 0; background: none; color: var(--label); font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.svhero .bot button + button { border-left: 1px solid var(--sep); }
+.svhero .bot span { font-size: 13px; color: var(--sec); font-weight: 500; }
+.svhero .bot b { font-size: 28px; font-weight: 600; letter-spacing: -.8px; line-height: 1; font-variant-numeric: tabular-nums; }
+.svhero .bot b small { font-size: 14px; color: var(--sec); font-weight: 500; margin-left: 2px; letter-spacing: 0; }
+.svhero .bar { width: 100%; height: 4px; border-radius: 2px; background: var(--t-track); overflow: hidden; margin-top: 4px; }
+.svhero .bar i { display: block; height: 100%; background: var(--label); opacity: .8; border-radius: 2px; }
+/* Trips */
+.tripcard { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; padding: 16px 16px 16px 18px; gap: 18px; flex-shrink: 0; cursor: pointer; text-align: left; font: inherit; color: var(--label); width: 100%; }
+.tripcard .big span { display: block; font-size: 13px; color: var(--sec); font-weight: 500; margin-bottom: 4px; }
+.tripcard .big b { font-size: 46px; font-weight: 600; letter-spacing: -1.6px; line-height: 1; font-variant-numeric: tabular-nums; }
+.tripcard .big b small { font-size: 15px; font-weight: 500; color: var(--sec); margin-left: 3px; letter-spacing: 0; }
+.tripcard dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 7px 12px; padding-left: 16px; border-left: 1px solid var(--sep); }
+.tripcard dt { font-size: 13.5px; color: var(--sec); }
+.tripcard dd { margin: 0; font-size: 15.5px; font-weight: 600; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tripcard dd small { font-weight: 500; color: var(--sec); font-size: 12.5px; margin-left: 2px; }
+.chart { padding: 14px 16px 12px; flex-shrink: 0; }
+.chart .top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
+.chart .top b { font-size: 15px; font-weight: 600; } .chart .top span { font-size: 13px; color: var(--sec); }
+.chart svg { width: 100%; height: 128px; display: block; overflow: visible; }
+.chart .bar { fill: var(--t-sweep); opacity: .45; }
+.chart .bar.last { opacity: 1; }
+.chart .avg { stroke: var(--sec); stroke-width: 1; stroke-dasharray: 3 3; }
+.chart .gl { stroke: var(--sep); stroke-width: 1; }
+.chart .ax { fill: var(--ter); font-size: 10.5px; font-weight: 500; }
+.chart .avl { fill: var(--sec); font-size: 10.5px; font-weight: 600; }
+.pair { display: grid; grid-template-columns: 1fr 1fr; flex-shrink: 0; overflow: hidden; }
+.pair > div { display: flex; align-items: center; gap: 12px; padding: 13px 16px; }
+.pair > div + div { border-left: 1px solid var(--sep); }
+.pair .ic { width: 22px; height: 22px; stroke-width: 1.8; color: var(--ter); flex-shrink: 0; }
+.pair span { display: block; font-size: 13px; color: var(--sec); }
+.pair b { font-size: 21px; font-weight: 600; letter-spacing: -.4px; font-variant-numeric: tabular-nums; }
+.pair b small { font-size: 13px; color: var(--sec); font-weight: 500; margin-left: 2px; }
+#v-log .seg, #v-service .seg { flex-shrink: 0; }
+
+/* chart and legend colors: distinct from every status hue */
+html[data-theme="dark"] { --s1: #5B9BEF; --s2: #4CC3CF; --s3: #A98EF7; --s4: #D3BE8C; --s5: #9BB3CC; --s6: #DD8DB5; --s7: #C3A3E6; }
+html[data-theme="light"] { --s1: #2F74D6; --s2: #17909E; --s3: #7655D6; --s4: #9C7D44; --s5: #5E7791; --s6: #BC4F80; --s7: #9460C0; }
+.gph.snap { display: flex; align-items: flex-end; justify-content: center; background: none; }
+.gph.snap .carphoto.snap { width: 78%; height: auto; max-height: 92%; object-fit: contain; position: static; }
+.vprev .carphoto.snap { width: 82%; height: auto; object-fit: contain; position: static; margin: 0 auto; display: block; }
+.gd .sg { margin-right: 2px; }
+/* =================== status: calm by default, color only for real abnormal conditions ===================
+   Information (counts, saved codes, due dates, passed tests) is plain text.
+   Caution (an active fault the truck or the app's own limits are reporting) gets ONE amber triangle beside
+   its value; the words stay in the normal text color. Urgent gets a red octagon and red words.
+   Shape plus color, never color alone; one treatment per issue per screen; the highest level wins. */
+.sg { display: inline-block; width: 11px; height: 10px; flex-shrink: 0; margin-right: 6px; vertical-align: -.5px; }
+.sg.caution { background: var(--t-soon); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.sg.urgent { width: 11px; height: 11px; background: var(--t-urgent); clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); }
+.val.orange, .chip.orange, .val.amber, .chip.green, .val.green { color: var(--sec); }
+.val.orange, .chip.orange, .row .val.orange, .group .row .val.orange { color: var(--label); font-weight: 500; }
+.val.orange::before, .chip.orange::before { content: ''; display: inline-block; width: 11px; height: 10px; margin-right: 6px; background: var(--t-soon); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
+.val.red, .chip.red { color: var(--redT); font-weight: 600; }
+.val.red::before, .chip.red::before { content: ''; display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; background: var(--t-urgent); clip-path: polygon(30% 0, 70% 0, 100% 30%, 100% 70%, 70% 100%, 30% 100%, 0 70%, 0 30%); }
+/* one banner, only for urgent conditions that are happening now */
+.alarm { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 14px; border: 1px solid color-mix(in srgb, var(--t-urgent) 45%, transparent);
+  background: color-mix(in srgb, var(--t-urgent) 12%, var(--t-surface)); color: var(--label); font: inherit; text-align: left; cursor: pointer; flex-shrink: 0; }
+.alarm .sg { width: 16px; height: 16px; margin: 0; }
+.alarm b { display: block; font-size: 16px; font-weight: 650; color: var(--redT); }
+.alarm span { display: block; font-size: 14px; color: var(--sec); }
+.alarm .chev { margin-left: auto; color: var(--chev); width: 15px; height: 15px; }
+.alarm.mini { padding: 9px 12px; border-radius: 12px; gap: 10px; }
+.alarm.mini b { font-size: 15px; } .alarm.mini .sg { width: 13px; height: 13px; }
+/* tab bar: a small dot (no number) only while something needs attention */
+.tbadge { width: 8px !important; min-width: 0 !important; height: 8px !important; padding: 0 !important; font-size: 0 !important; border-radius: 4px !important; top: 6px !important; margin-left: 10px !important; }
+.tbadge.caution { background: var(--t-soon) !important; } .tbadge.urgent { background: var(--t-urgent) !important; }
+.codechip { background: none; color: var(--sec); padding: 0 2px; height: 32px; font-weight: 500; }
+.codechip .ic { color: var(--ter); width: 16px; height: 16px; stroke-width: 1.9; }
+.codechip.ok { background: none; color: var(--sec); }
+
+/* motion that answers something new: an urgent banner arriving, the trip chart drawing its bars once */
+.alarm.enter { animation: alarmIn .26s var(--ease-settle); }
+@keyframes alarmIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+.chart.reveal .bar { transform-box: fill-box; transform-origin: 50% 100%; animation: barUp .32s var(--ease-settle) both; }
+@keyframes barUp { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+/* Reduce Motion: no movement, short fades or nothing */
+@media (prefers-reduced-motion: reduce) {
+  .tickA, .tickB, .pop, .nudge, .newwarn, .alarm.enter, .chart.reveal .bar { animation: none !important; }
+  .view.tabin { animation: fadeOnly .12s linear; }
+  .sheet.on { animation: fadeOnly .15s linear; }
+  .sheet { transform: none; }
+  .tach .needle, .tabsel, .tap, .view, .lv-tach .val, .lv-tach .tip, .sect .sn, .lvm .mb i, .levelbar .trk i, .hm-reset, .hm-view .t3canvas { transition: none !important; }
+  .tap:active { transform: none; }
+}
+@keyframes fadeOnly { from { opacity: 0; } to { opacity: 1; } }
 </style>
 </head>
 <body>
@@ -467,8 +846,23 @@ body.garageon .tabbar { transform: translateY(160%); opacity: 0; pointer-events:
   <symbol id="i-truck" viewBox="0 0 24 24"><path d="M2 15v-4h10V7h5.5l2.5 4H22v4h-1.5M2 15h1.5M8.5 15h7M13.5 7.5V11h5"/><circle cx="6" cy="15" r="2.5"/><circle cx="18" cy="15" r="2.5"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
   <symbol id="i-oct" viewBox="0 0 24 24"><path d="M7.9 2h8.2L22 7.9v8.2L16.1 22H7.9L2 16.1V7.9z"/><path d="M12 7.5V13"/><path d="M12 16.5v.01"/></symbol>
+  <symbol id="i-gaugeic" viewBox="0 0 24 24"><path d="M4.2 17a9 9 0 1 1 15.6 0"/><path d="m12 13 4-5"/><circle cx="12" cy="13.5" r="1.2"/></symbol>
+  <symbol id="i-batt" viewBox="0 0 24 24"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M7 7V5h2v2M15 7V5h2v2M7.5 13h3M15 11.5v3M13.5 13h3"/></symbol>
+  <symbol id="i-road" viewBox="0 0 24 24"><path d="M5 21 9 3M19 21 15 3M12 6v2M12 11v2M12 16v2"/></symbol>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M5 12h14"/></symbol>
   <symbol id="i-pump" viewBox="0 0 24 24"><path d="M5 20.5V5a1.5 1.5 0 0 1 1.5-1.5h6A1.5 1.5 0 0 1 14 5v15.5"/><path d="M3.5 20.5h12"/><path d="M7 8h5"/><path d="M14 9.5h1.5l2 2v5.5a1.5 1.5 0 0 0 3 0V8.5l-3-3"/></symbol>
+  <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8.5V6a2 2 0 0 1 2-2h2.5M15.5 4H18a2 2 0 0 1 2 2v2.5M20 15.5V18a2 2 0 0 1-2 2h-2.5M8.5 20H6a2 2 0 0 1-2-2v-2.5"/><path d="M8 12h8"/></symbol>
+  <symbol id="i-orbit" viewBox="0 0 24 24"><path d="M20.5 12c0 2.6-3.8 4.7-8.5 4.7S3.5 14.6 3.5 12 7.3 7.3 12 7.3c2.3 0 4.4.5 5.9 1.3"/><path d="M16.8 5.9l1.3 2.8-2.9.9"/></symbol>
+  <symbol id="i-oilcan" viewBox="0 0 24 24"><path d="M3.5 10.5h3l2-2h6l6.5-2.5-4.5 6.5v3.5a1 1 0 0 1-1 1H8.5a1 1 0 0 1-1-1v-3.5h-3a1 1 0 0 1-1-1z"/><path d="M11.5 8.5V6.5M9.5 6.5h4"/><path d="M21 17.5c0 .8-.6 1.5-1.3 1.5s-1.2-.7-1.2-1.5.6-1.8 1.2-2.5c.7.7 1.3 1.7 1.3 2.5z"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 19.5h16"/><path d="M4 15l4.5-4.5 3.5 3 7-7.5"/></symbol>
+  <symbol id="i-recdot" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-leaf" viewBox="0 0 24 24"><path d="M5 19c0-8 5-13 15-14-1 10-6 15-14 15"/><path d="M5 19l7-7"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.2"/><circle cx="18" cy="6" r="2.2"/><path d="M8 17.2h6.5a3 3 0 0 0 0-6h-5a3 3 0 0 1 0-6H16"/></symbol>
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3.5c3.2 4 5.5 7.3 5.5 10.2a5.5 5.5 0 0 1-11 0C6.5 10.8 8.8 7.5 12 3.5z"/></symbol>
+  <symbol id="i-filter" viewBox="0 0 24 24"><rect x="3.5" y="6" width="17" height="12" rx="1.5"/><path d="M7 6v12M10.5 6v12M14 6v12M17.5 6v12"/></symbol>
+  <symbol id="i-receipt" viewBox="0 0 24 24"><path d="M6 3.5h12v17l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4-2 1.4z"/><path d="M9 8h6M9 11.5h6M9 15h3.5"/></symbol>
+  <symbol id="i-cal" viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 10h17M8 3v4M16 3v4"/></symbol>
+  <symbol id="i-coins" viewBox="0 0 24 24"><ellipse cx="10" cy="7" rx="6" ry="2.5"/><path d="M4 7v4c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V7"/><path d="M8 15.8c.6 1.1 3.1 1.9 6 1.9 3.3 0 6-1.1 6-2.5V11c0-1-1.3-1.9-3.3-2.3"/></symbol>
 </svg>
 
 <div id="app">
@@ -573,7 +967,7 @@ body.garageon .tabbar { transform: translateY(160%); opacity: 0; pointer-events:
     <div class="content">
       <div class="stats"><div class="stat"><span class="cap in">Bank 1 total</span><b class="num" id="f-b1">—</b></div><div class="stat"><span class="cap in">Bank 2 total</span><b class="num" id="f-b2">—</b></div></div>
       <div class="chart"><svg id="fsvg" viewBox="0 0 360 230" preserveAspectRatio="none"></svg></div>
-      <div class="legend"><span><i style="background:var(--blue)"></i>Short B1</span><span><i style="background:var(--blue);opacity:.45"></i>Long B1</span><span><i style="background:var(--orange)"></i>Short B2</span><span><i style="background:var(--orange);opacity:.45"></i>Long B2</span></div>
+      <div class="legend"><span><i style="background:var(--s1)"></i>Short B1</span><span><i style="background:var(--s1);opacity:.45"></i>Long B1</span><span><i style="background:var(--s3)"></i>Short B2</span><span><i style="background:var(--s3);opacity:.45"></i>Long B2</span></div>
       <div class="tip"><svg class="ic"><use href="#i-info"/></svg><span>Total trim within ±10% is normal. Positive = engine adding fuel (often an air leak); negative = removing fuel.</span></div>
     </div>
   </section>
@@ -598,9 +992,11 @@ body.garageon .tabbar { transform: translateY(160%); opacity: 0; pointer-events:
   <section class="view root" id="v-diag" aria-label="Diagnose">
     <div class="content">
       <div class="homehead"><h1>Diagnose</h1></div>
+      
+      <div id="diagbody" style="display:contents"></div>
+      <div class="cap">Look up a code</div>
       <label class="search"><svg class="ic"><use href="#i-search"/></svg><input id="dtcq" type="search" placeholder="Look up any code" autocomplete="off" autocapitalize="characters" spellcheck="false" enterkeyhint="search" aria-label="Look up any code"></label>
       <div id="dtcres" style="display:contents"></div>
-      <div id="diagbody" style="display:contents"></div>
     </div>
   </section>
   <section class="view root" id="v-log" aria-label="Log">
@@ -619,8 +1015,8 @@ body.garageon .tabbar { transform: translateY(160%); opacity: 0; pointer-events:
     <div class="content" id="garagebody"></div>
   </section>
 
-  <nav class="tabbar" id="tabbar" aria-label="Tabs">
-    <button data-tab="home" class="on"><svg class="ic"><use href="#i-home"/></svg><span>Home</span></button>
+  <nav class="tabbar" id="tabbar" aria-label="Tabs"><span class="tabsel" aria-hidden="true"></span>
+    <button data-tab="home" class="on"><svg class="ic"><use href="#i-home"/></svg><span>Home</span><span class="tbadge" id="tb-badge-home"></span></button>
     <button data-tab="live"><svg class="ic"><use href="#i-gauge"/></svg><span>Live</span></button>
     <button data-tab="diag"><svg class="ic"><use href="#i-search"/></svg><span>Diagnose</span><span class="tbadge" id="tb-badge"></span></button>
     <button data-tab="service"><svg class="ic"><use href="#i-wrench"/></svg><span>Service</span></button>
@@ -645,10 +1041,12 @@ body.garageon .tabbar { transform: translateY(160%); opacity: 0; pointer-events:
 <div class="alertbar" id="alertbar"><button class="abmain tap" data-go="alerts"><svg class="ic"><use href="#i-bell"/></svg><span id="ab-t"></span></button><button class="abx tap" data-act="snoozeAlert" aria-label="Hide for 10 minutes">✕</button></div>
 <div class="hud" id="hud"><svg class="ic" id="hudic"><use href="#i-check"/></svg><span id="hudtxt"></span></div>
 
+<script>/*__THREE__*/</script>
 <script>
 /*__DB__*/
 /*__CORE__*/
 /*__HEALTH__*/
+/*__TRUCK3D__*/
 /*__APP__*/
 </script>
 </body>

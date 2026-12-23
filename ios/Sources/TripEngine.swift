@@ -290,6 +290,14 @@ final class TripEngine {
 
     // MARK: - After each round (page or app)
 
+    /// How old each fresh reading is, in seconds (for the card's stale marking).
+    private func ages() -> [String: Double] {
+        let t = now
+        var out: [String: Double] = [:]
+        for (k, x) in raw where t - x.t <= 15 { out[k] = t - x.t }
+        return out
+    }
+
     private func current() -> [String: Double] {
         let t = now
         var out: [String: Double] = [:]
@@ -324,7 +332,7 @@ final class TripEngine {
         guard cfg.enabled, force || now - lastLA >= 2 else { return }
         lastLA = now
         let st = status ?? (linkUp ? (offSince != nil ? "Truck off" : "") : (ble.isReconnecting ? "Reconnecting…" : "Not connected"))
-        let items = GaugeFormat.items(cfg, raw: current(), trip: meter.trip, inst: meter.inst)
+        let items = GaugeFormat.items(cfg, raw: current(), trip: meter.trip, inst: meter.inst, ages: ages())
         let alert = now - pageAlertAt < 5 ? pageAlert : GaugeFormat.alert(raw: current(), tempF: cfg.tempF)
         LiveGauges.shared.update(vehicle: cfg.vehicle, items: items, alert: alert, status: st)
     }

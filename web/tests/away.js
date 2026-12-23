@@ -57,7 +57,7 @@ async function waitFor(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 <
     const { sim, dev } = fakeAdapter();
     const dom = page(dev, wake), w = dom.window, d = w.document, sc = w.__scanner; await sleep(300);
     d.querySelector('[data-act="connect"]').click();
-    ok(await waitFor(() => /Engine speed/.test(card(d)), 30000), 'connected');
+    ok(await waitFor(() => /RPM/.test(card(d)), 30000), 'connected');
     ok(locks === 1 && sc.KA.lock, 'screen kept on (wake lock) while connected');
     ok(await waitFor(() => sc.F.trip && sc.F.trip.d31, 8000), 'distance counter read after connecting');
     ok(sc.F.trip.d31 && sc.F.trip.d31.km === 0x2F1A, 'counter value ' + (sc.F.trip.d31 && sc.F.trip.d31.km));
@@ -89,7 +89,7 @@ async function waitFor(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 <
     await sleep(5000);
     ok(dev.connects === c0, 'waits while the page is hidden');
     dom.setHidden(false);
-    ok(await waitFor(() => sc.S.mode === 'live' && /Engine speed/.test(card(d)), 30000), 'reconnected by itself');
+    ok(await waitFor(() => sc.S.mode === 'live' && /RPM/.test(card(d)), 30000), 'reconnected by itself');
     ok(dev.connects === c0 + 1, 'used the same adapter (no picker)');
     ok(!alertOn(d), 'no error popup');
     ok(sc.F.trip.start === start && sc.F.trip.miles >= m0, 'same trip kept going');
@@ -112,7 +112,7 @@ async function waitFor(fn, ms) { const t0 = Date.now(); while (Date.now() - t0 <
     const { sim, dev } = fakeAdapter();
     const dom = page(dev, null), w = dom.window, d = w.document, sc = w.__scanner; await sleep(300);
     d.querySelector('[data-act="connect"]').click();
-    ok(await waitFor(() => /Engine speed/.test(card(d)), 30000), 'connected (2)');
+    ok(await waitFor(() => /RPM/.test(card(d)), 30000), 'connected (2)');
     await sleep(200);
     const v = d.querySelector('video');
     ok(v && v.__playing && v.muted && v.hasAttribute('playsinline'), 'fallback video playing');

@@ -18,6 +18,7 @@ function fakeApp(opts) {
     const w = st.w; st.ops.push(m);
     if (m.op === 'connect') { setTimeout(() => { st.linked = true; w.__nativeBle.onConnected('V011'); }, opts.linked ? 5 : 30); }
     else if (m.op === 'lease' && m.on) setTimeout(() => { if (!st.grantedAt) st.grantedAt = Date.now(); if (w.__nativeBle.onLease) w.__nativeBle.onLease({ granted: true }); }, st.grantDelay);
+    else if (m.op === 'haptic') { (st.haptics = st.haptics || []).push(m.style); }
     else if (m.op === 'write') { if (!st.firstWriteAt) st.firstWriteAt = Date.now(); const c = m.data.replace(/\r$/, ''); st.log.push(c); sim.stdin.write(c + '\n'); }
     else if (m.op === 'trip' && m.action === 'state') {
       setTimeout(() => w.__nativeBle.onTrip({ trip: { id: 'a', start: Date.now() - 1e6, last: Date.now(), miles: 4, gal: 0.2, secs: 600, idle: 0, ppg: 3, gapMiles: 0, gapSecs: 0, gaps: 0 },
@@ -40,7 +41,7 @@ const alertOn = (d) => d.querySelector('#alertscrim').classList.contains('on');
     const { sim, st, dom } = fakeApp({ grantDelay: 800 });
     const w = dom.window, d = w.document, sc = w.__scanner; await sleep(400);
     d.querySelector('[data-act="connect"]').click();
-    ok(await waitFor(() => /Engine speed/.test(card(d)), 30000), 'connected');
+    ok(await waitFor(() => /RPM/.test(card(d)), 30000), 'connected');
     ok(st.grantedAt && st.firstWriteAt >= st.grantedAt, 'first command only after the app lent the line');
     // the app used the line while the page was away: the page forgets its module header; restart -> set up again
     const e = sc.getB().e; e.selTx = 0x7E0; e.enhActive = true;
@@ -50,14 +51,17 @@ const alertOn = (d) => d.querySelector('#alertscrim').classList.contains('on');
     w.__nativeBle.onLease({ granted: true, reinit: true });
     ok(await waitFor(() => st.log.slice(n1).includes('ATZ'), 10000), 'adapter restarted: page sets it up again');
     await waitFor(() => !sc.S.busy, 10000); await sleep(500);
-    ok(sc.S.mode === 'live' && /Engine speed/.test(card(d)), 'still live after the set-up');
+    ok(sc.S.mode === 'live' && /RPM/.test(card(d)), 'still live after the set-up');
     w.__nativeBle.onLinkState('reconnecting'); await sleep(200);
     ok(sc.S.mode === 'connecting' && /Reconnecting to V011/.test(card(d)), 'reconnecting shown: ' + sc.S.status);
     ok(!alertOn(d) && d.querySelector('[data-act="cancelConnect"]'), 'no error popup; Cancel available');
     const n0 = st.log.length;
     w.__nativeBle.onLinkState('up');
-    ok(await waitFor(() => sc.S.mode === 'live' && /Engine speed/.test(card(d)), 30000), 'live again after the link came back');
+    ok(await waitFor(() => sc.S.mode === 'live' && /RPM/.test(card(d)), 30000), 'live again after the link came back');
     ok(st.log.slice(n0).includes('ATZ'), 'page set the adapter up again');
+    // haptics go to the app: a tick for a tab change, nothing for tapping the open tab
+    st.haptics = []; sc.selectTab('diag'); sc.selectTab('diag'); sc.selectTab('home');
+    ok(st.haptics.join() === 'selection,selection', 'tab changes ask the app for a selection tick: ' + st.haptics.join());
     // a lost "reconnecting" event is caught from the next trip update
     w.__nativeBle.onTrip({ trip: { id: 'a', start: 1, last: 2, miles: 0, gal: 0, secs: 0, idle: 0, ppg: 3, gapMiles: 0, gapSecs: 0, gaps: 0 }, link: 'reconnecting', logging: true, recent: [] });
     await sleep(100); ok(sc.S.mode === 'connecting', 'trip update with link=reconnecting also switches');
@@ -69,7 +73,7 @@ const alertOn = (d) => d.querySelector('#alertscrim').classList.contains('on');
   {
     const { sim, st, dom } = fakeApp({ linked: true });
     const w = dom.window, d = w.document, sc = w.__scanner;
-    ok(await waitFor(() => sc.S.mode === 'live' && /Engine speed/.test(card(d)), 30000), 'resumed the live session after reload');
+    ok(await waitFor(() => sc.S.mode === 'live' && /RPM/.test(card(d)), 30000), 'resumed the live session after reload');
     ok(st.ops.filter((m) => m.op === 'connect').length === 1, 'reused the existing link');
     await sleep(200); ok(sc.F.trip && sc.F.trip.native && sc.F.trip.miles >= 4, 'trip from the app engine: ' + JSON.stringify(sc.F.trip));
     sim.kill();

@@ -13,6 +13,7 @@ const runs = [
   ['vehicle photos, fuel & MPG', [R('feat.js')]],
   ['demo mode, both themes', [R('demo.js')]],
   ['tabs, swipe back, sheets, code lookup', [R('nav.js')]],
+  ['design: live numbers, tachometer, Home states, motion, themes', [R('design.js')]],
 ];
 let bad = 0;
 for (const [name, args] of runs) {

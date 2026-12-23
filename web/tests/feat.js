@@ -24,13 +24,13 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   const imgs = w.__scanner.getVEH().photos.map((p) => p.url); console.log('  photos:', imgs);
   ok(imgs.length === 2 && imgs.some((u) => u.endsWith('a.jpg')) && imgs.some((u) => u.endsWith('d.jpg')), 'photo filtering (interior + wrong generation dropped)');
   await sleep(300);
-  ok(/Tacoma/.test(d.querySelector('#carcard b').textContent) && w.__scanner.getVEH().year === 2007, 'vin lookup name: ' + d.querySelector('#carcard b').textContent);
+  ok(/Tacoma/.test(d.querySelector('#carcard h1').textContent) && w.__scanner.getVEH().year === 2007, 'vin lookup name: ' + d.querySelector('#carcard h1').textContent);
   ok(w.__scanner.getVEH().disp === 4 && w.__scanner.getVEH().cyl === 6, 'engine from the VIN decoder');
   ok(w.__scanner.getVEH().body === 'truck', 'body truck');
   await sleep(30000);
-  const t = w.__scanner.F.trip; console.log('  trip after 30s:', t.miles.toFixed(3), 'mi', t.gal.toFixed(4), 'gal', 'mpg', (t.miles / t.gal).toFixed(1), 'home', d.querySelector('#h-mpg').textContent);
+  const t = w.__scanner.F.trip; console.log('  trip after 30s:', t.miles.toFixed(3), 'mi', t.gal.toFixed(4), 'gal', 'mpg', (t.miles / t.gal).toFixed(1), 'home', (d.querySelector('#h-tmpg') || { textContent: 'no trip mpg yet' }).textContent);
   ok(t.miles > 0.01 && t.gal > 0.001, 'trip integrates');
-  click('#carcard [data-act="openMpg"]'); await sleep(400);
+  w.__scanner.ACT.openMpg({ dataset: { mode: 'trip' } }); await sleep(400);
   ok(d.querySelector('#mpg-trip') && d.querySelector('#mpgsvg path'), 'mpg screen');
   console.log('  instant:', d.querySelector('#mpg-inst').textContent, d.querySelector('#mpg-instl').textContent);
   click('[data-seg="mpg"] [data-val="fills"]'); await sleep(100);
@@ -53,7 +53,7 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   click('[data-act="setPaint"][data-c="#C21F32"]'); await sleep(50); ok(w.__scanner.getVEH().paint === '#C21F32', 'paint');
   click('[data-seg="body"] [data-val="suv"]'); await sleep(50); ok(w.__scanner.getVEH().body === 'suv', 'body change');
   const nm = d.querySelector('#vname'); nm.value = 'Big Red'; nm.dispatchEvent(new w.Event('change')); await sleep(50);
-  ok(d.querySelector('#carcard b').textContent === 'Big Red', 'rename shows on Home');
+  ok(d.querySelector('#carcard h1').textContent === 'Big Red', 'rename shows on Home');
   click('#sheet [data-act="closeSheet"]');
   // pump photo: numbers read off the display (as the iPhone app would hand them back)
   const P = w.__scanner.parsePump;

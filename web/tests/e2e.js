@@ -24,7 +24,7 @@ let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; con
   click('[data-act="connect"]');
   try { await until(() => w.__scanner.S.mode === 'live', 20000, 'connect'); } catch (e) { console.log('mode', w.__scanner.S.mode, 'status', w.__scanner.S.status, 'log', log.slice(0,20), 'alert', txt('#al-m')); throw e; }
   await until(() => w.__scanner.S.codes && !w.__scanner.S.codesLoading, 20000, 'codes');
-  ok(/Tacoma|Toyota/.test(txt('#carcard b')) && w.__scanner.getVEH().year == 2007, 'vehicle name: ' + txt('#carcard b'));
+  ok(/Tacoma|Toyota/.test(txt('#carcard h1')) && w.__scanner.getVEH().year == 2007, 'vehicle name: ' + txt('#carcard h1'));
   ok(!w.__scanner.G.shown && w.__scanner.S.car === w.__scanner.getB().vin, 'connecting opened the car from the Garage');
   ok(txt('#h-codes') === '3' && /P0441/.test(txt('#carcard')), 'home codes ' + txt('#h-codes'));
   await until(() => txt('#h-rpm') !== '—', 8000, 'home rpm');

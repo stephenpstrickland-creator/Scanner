@@ -10,6 +10,8 @@ struct GaugeAttributes: ActivityAttributes {
         var unit: String
         /// 0 normal, 1 caution (orange), 2 warning (red)
         var level: Int
+        /// true when the reading is a few seconds old (drawn dimmed). Optional so older content still decodes.
+        var stale: Bool? = nil
     }
 
     struct ContentState: Codable, Hashable {

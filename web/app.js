@@ -101,7 +101,10 @@ function fmt(k, v) {
   return s;
 }
 const tempStr = (c) => (c === null || c === undefined ? '—' : Math.round(S.tempU === 'F' ? c * 9 / 5 + 32 : c) + (S.tempU === 'F' ? '°F' : '°C'));
-const colVar = (c) => 'var(--' + c + ')';
+// Reading colors for charts and legends. They never use the status hues (amber/orange/red/green), so a
+// colored line can't be mistaken for a warning.
+const SERIES = { blue: 's1', green: 's2', orange: 's3', indigo: 's4', teal: 's5', red: 's6', yellow: 's7' };
+const colVar = (c) => 'var(--' + (SERIES[c] || c) + ')';
 const pct = (v) => (v > 0 ? '+' : '') + v.toFixed(1) + '%';
 
 // ---------------------------------------------------------------- real backend
@@ -309,23 +312,37 @@ function showStack() {
   renderTabbar();
   onShow(top());
 }
+// Haptics go through the iPhone app only (Bluefy and the demo page have none).
+function haptic(style) { try { if (typeof NativeTransport !== 'undefined' && NativeTransport.available()) nativePost({ op: 'haptic', style }); } catch (e) { /* none here */ } }
 function selectTab(t) {
   if (!TABS[t]) return;
+  if (t !== S.tab) haptic('selection');
   if (t === S.tab) {   // tapping the open tab goes back to its first screen, or scrolls it to the top
     if (S.stack.length > 1) { while (S.stack.length > 1) pop(); } else { const c = view(top()).querySelector('.content'); if (c) c.scrollTop = 0; }
     return;
   }
+  const old = view(top());
   S.tab = t; store.set('tab', t); showStack();
+  // the old tab fades out under the new one, which fades in and settles 2px (the tab bar stays put)
+  const nw = view(top());
+  if (old && old !== nw) { old.classList.add('tabout'); setTimeout(() => old.classList.remove('tabout'), 120); }
+  if (nw) { nw.classList.remove('tabin'); void nw.offsetWidth; nw.classList.add('tabin'); setTimeout(() => nw.classList.remove('tabin'), 200); }
 }
 function goHome() {
   Object.keys(TABS).forEach((t) => { S.stacks[t] = [TABS[t]]; });
   S.tab = 'home'; showStack();
 }
 function renderTabbar() {
+  const tabs = Object.keys(TABS), tb = $('#tabbar');
+  if (tb) tb.style.setProperty('--tabi', String(Math.max(0, tabs.indexOf(S.tab))));
   $$('#tabbar [data-tab]').forEach((b) => { const on = b.dataset.tab === S.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  const n = S.codes ? S.codes.stored.length + S.codes.pending.length : 0, bd = $('#tb-badge');
-  bd.style.display = n ? 'flex' : 'none'; bd.textContent = n || '';
-  $('#tabbar [data-tab="diag"]').setAttribute('aria-label', 'Diagnose' + (n ? ', ' + n + ' trouble code' + (n > 1 ? 's' : '') : ''));
+  const n = S.codes ? S.codes.stored.length + S.codes.pending.length : 0, bd = $('#tb-badge'), at = attention();
+  // the check engine light marks Diagnose; an urgent condition marks Home, where its banner is
+  const mil = at.items.some((x) => x.attr === 'data-go="codes"'), hb = $('#tb-badge-home');
+  bd.style.display = mil ? 'flex' : 'none'; bd.textContent = ''; bd.className = 'tbadge caution';
+  if (hb) { hb.style.display = at.level === 'urgent' ? 'flex' : 'none'; hb.className = 'tbadge urgent'; }
+  $('#tabbar [data-tab="diag"]').setAttribute('aria-label', 'Diagnose' + (n ? ', ' + n + ' trouble code' + (n > 1 ? 's' : '') : '') + (mil ? ', check engine light on' : ''));
+  $('#tabbar [data-tab="home"]').setAttribute('aria-label', 'Home' + (at.level === 'urgent' ? ', ' + at.items[0].title : ''));
 }
 function onShow(n) {
   if (n === 'livetab') renderLiveTab();
@@ -408,8 +425,11 @@ function swEnd() {
     if (go) pop();
   } else {
     const go = SW.d > SW.h * 0.25 || SW.v > 0.5, sh = $('#sheet');
-    sh.style.transition = ''; sh.style.transform = ''; $('#sheetscrim').style.opacity = '';
-    if (go) closeSheet();
+    $('#sheetscrim').style.opacity = '';
+    if (go) {   // dragged far enough: it fades out where it is, then resets
+      sh.style.transition = 'opacity .22s ease-out, visibility 0s linear .22s'; closeSheet();
+      setTimeout(() => { if (!sh.classList.contains('on')) { sh.style.transition = ''; sh.style.transform = ''; } }, 260);
+    } else { sh.style.transition = ''; sh.style.transform = ''; }
   }
 }
 document.addEventListener('pointerup', swEnd);
@@ -436,8 +456,10 @@ function segSet(seg, val) {
 }
 function onSeg(seg, val) {
   segSet(seg, val);
+  haptic('selection');
   if (['live', 'mis', 'mpg'].includes(seg)) store.set('seg.' + seg, val);   // remembered for next launch
   if (seg === 'svcview') { S.svcView = val; renderService(); }
+  if (seg === 'trips') { S.tripSeg = val; store.set('seg.trips', val); renderLog(); }
   if (seg === 'live') { S.liveMode = val; ['gauges', 'list', 'graph'].forEach((m) => $('#p-' + m).classList.toggle('on', m === val)); updateLive(); }
   if (seg === 'mis') { S.misMode = val; renderMis(); }
   if (seg === 'gwin') { S.gWin = +val; store.set('graph.win', val); GL.cur = null; drawGraph(true); }
@@ -448,8 +470,10 @@ function onSeg(seg, val) {
   if (seg === 'temp') { S.tempU = val; store.set('tempU', val); liveBuilt = ''; buildLive(); refreshAll(); }
   if (seg === 'speedu') { S.speedU = val; store.set('speedU', val); liveBuilt = ''; buildLive(); refreshAll(); }
 }
+if (window.T3) T3.onSnap = () => { renderDiag(); renderService(); renderLog(); };
 function applyTheme() {
   document.documentElement.dataset.theme = S.theme;
+  if (window.T3) T3.theme(S.theme !== 'light');
   if (NativeTransport.available()) { try { nativePost({ op: 'theme', value: S.theme }); } catch (e) { /* ignore */ } }
   const m = document.querySelector('meta[name=theme-color]'); if (m) m.content = S.theme === 'dark' ? '#000000' : '#F2F2F7';
 }
@@ -812,6 +836,8 @@ function heroPhoto(v) {
   return null;
 }
 function heroArt(cls, v) {
+  const sid = (v || VEH) && carId(v || VEH), sn = sid && window.T3 ? T3.snap(sid) : '';
+  if (sn) return '<img class="carphoto snap ' + cls + '" src="' + sn + '" alt="' + esc(carNick(v || VEH)) + '">';
   v = v === undefined ? VEH : v;
   const ph = heroPhoto(v);
   if (ph) return '<img class="carphoto ' + (cls || '') + '" src="' + esc(ph.url) + '" alt="' + esc(v ? vehTitle(v) : 'Your vehicle') + '"' + (v === VEH ? ' onerror="__heroImgFail(this)"' : '') + '>' +
@@ -837,6 +863,10 @@ function vehicleSheet() {
     (searching ? '<p class="foot">Looking for photos of your model…</p>' : '') +
     '<div class="group"><button class="row tap act" data-act="pickPhoto"><span class="grow">' + (own ? 'Replace my photo' : 'Use my own photo') + '</span></button>' +
     (own ? '<button class="row tap dest" data-act="removePhoto"><span class="grow">Remove my photo</span></button>' : '') + '</div>' +
+    '<div class="cap">3D model</div><div class="group">' + (window.T3 && T3.has(carId(v))
+      ? '<div class="row"><svg class="ic rowic"><use href="#i-orbit"/></svg><span class="grow">On Home, drag sideways to turn it</span></div><button class="row tap act" data-act="pick3D"><span class="grow">Replace 3D model</span></button><button class="row tap dest" data-act="remove3D"><span class="grow">Remove 3D model</span></button>'
+      : '<button class="row tap act" data-act="pick3D"><span class="grow">Add 3D model</span></button>') + '</div>' +
+    '<p class="foot">A Scanner model file (.scannermodel). It stays on this phone.</p>' +
     (sel === 'art' ? '<div class="swatches">' + sw + '</div>' +
       '<div class="seg" data-seg="body"><span class="ind"></span>' + BODY_STYLES.map((b) => '<button data-val="' + b[0] + '">' + b[1] + '</button>').join('') + '</div>' : '') +
     '<div class="cap">Details</div><div class="group">' +
@@ -879,6 +909,23 @@ function pickPhoto() {
       };
       img.onerror = () => { hud('Couldn’t read that photo', 'i-info'); };
       img.src = url;
+    });
+  }
+  inp.click();
+}
+
+// A 3D model file from Files. It's checked, then kept in this phone's storage for this car only.
+function pick3D() {
+  if (!VEH || !window.T3) return;
+  let inp = $('#modelin');
+  if (!inp) {
+    inp = document.createElement('input'); inp.type = 'file'; inp.id = 'modelin'; inp.style.display = 'none';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', async () => {
+      const f = inp.files && inp.files[0]; inp.value = ''; if (!f || !VEH) return;
+      hud('Adding 3D model…', 'i-orbit');
+      try { await T3.save(carId(VEH), await f.arrayBuffer()); hud('3D model added'); vehicleSheet(); renderHome(); }
+      catch (e) { hud(e && /Scanner|cut short/.test(e.message) ? e.message : 'Couldn’t add that file', 'i-info'); }
     });
   }
   inp.click();
@@ -967,7 +1014,7 @@ function renderMpg() {
   if (mode === 'trip') {
     const live = S.mode === 'live' || S.mode === 'demo';
     h += '<div class="mpggauge"><svg viewBox="0 0 220 128" aria-hidden="true"><path d="M20,118 A90,90 0 0 1 200,118" fill="none" stroke="var(--fill)" stroke-width="16" stroke-linecap="round"/>' +
-      '<path id="mpgarc" d="M20,118 A90,90 0 0 1 200,118" fill="none" stroke="var(--green)" stroke-width="16" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" style="transition:stroke-dasharray .4s"/></svg>' +
+      '<path id="mpgarc" d="M20,118 A90,90 0 0 1 200,118" fill="none" stroke="var(--t-sweep)" stroke-width="12" stroke-linecap="round" pathLength="100" stroke-dasharray="0 100" style="transition:stroke-dasharray .4s"/></svg>' +
       '<div class="mg"><b class="num" id="mpg-inst">—</b><span id="mpg-instl">' + (live ? 'Instant MPG' : 'Connect to track') + '</span></div></div>' +
       '<div class="stats4">' + ['Trip MPG|mpg-trip', 'Distance|mpg-mi', 'Fuel used|mpg-gal', 'Trip cost|mpg-cost', 'Idle time|mpg-idle', 'Cost / mile|mpg-cpm']
         .map((x) => { const p = x.split('|'); return '<div class="stat"><span class="cap in">' + p[0] + '</span><b class="num" id="' + p[1] + '">—</b></div>'; }).join('') + '</div>' +
@@ -1011,7 +1058,7 @@ function renderMpg() {
     const s = spendStats(), mx = Math.max(1, Math.max.apply(null, s.months.map((m) => m.v)));
     h += '<div class="stats4">' + [['This month', money(s.cur)], ['Last month', money(s.last)], ['Avg / month', money(s.avg)], ['Cost / mile', s.perMile ? '$' + s.perMile.toFixed(3) : '—']]
       .map((x) => '<div class="stat"><span class="cap in">' + x[0] + '</span><b class="num">' + x[1] + '</b></div>').join('') + '</div>' +
-      '<div class="bars" style="height:220px">' + s.months.map((m) => '<div class="bar"><b class="num" style="font-size:13px">' + (m.v ? '$' + Math.round(m.v) : '') + '</b><div class="track"><div class="fillb" style="height:' + Math.max(2, m.v / mx * 100) + '%;background:var(--green)"></div></div><span>' + m.label.toUpperCase() + '</span></div>').join('') + '</div>' +
+      '<div class="bars" style="height:220px">' + s.months.map((m) => '<div class="bar"><b class="num" style="font-size:13px">' + (m.v ? '$' + Math.round(m.v) : '') + '</b><div class="track"><div class="fillb" style="height:' + Math.max(2, m.v / mx * 100) + '%;background:var(--t-sweep)"></div></div><span>' + m.label.toUpperCase() + '</span></div>').join('') + '</div>' +
       (F.fills.length ? '' : '<p class="foot">Spending comes from your fill-ups. Add one on the Fill-Ups tab.</p>') +
       '<div class="group"><button class="row tap" data-act="setPrice"><span class="grow">Gas price for trip costs</span><span class="val num">$' + F.price.toFixed(2) + '/gal</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button></div>';
   }
@@ -1029,7 +1076,7 @@ function updateMpg() {
   set('mpg-trip', m ? m.toFixed(1) : '—'); set('mpg-mi', t.miles.toFixed(1) + ' mi'); set('mpg-gal', t.gal.toFixed(2) + ' gal');
   set('mpg-cost', money(t.gal * F.price)); set('mpg-idle', Math.floor(t.idle / 60) + ' min'); set('mpg-cpm', t.miles > 0.5 ? '$' + (t.gal * F.price / t.miles).toFixed(2) : '—');
   const svg = $('#mpgsvg'), arr = (H.mpg || []).slice(-120);
-  if (svg) svg.innerHTML = arr.length > 1 ? '<path d="' + spath(arr, 360, 120, 0, 40, 6) + '" fill="none" stroke="var(--green)" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' +
+  if (svg) svg.innerHTML = arr.length > 1 ? '<path d="' + spath(arr, 360, 120, 0, 40, 6) + '" fill="none" stroke="var(--t-sweep)" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>' +
     '<text x="352" y="16" text-anchor="end" font-size="11" fill="var(--sec)">40 mpg</text><text x="352" y="114" text-anchor="end" font-size="11" fill="var(--sec)">0</text>' : '';
 }
 // Add or edit a fill-up. `pre` comes from a pump photo: the numbers read off the display, and the picture.
@@ -1071,7 +1118,8 @@ function saveFill(el) {
   if (!(ppg > 0) && gal > 0 && tot) ppg = tot / gal;
   if (!(gal > 0) && ppg > 0 && tot) gal = tot / ppg;
   if (!(ppg > 0)) ppg = F.price;
-  if (!(gal > 0) || !(ppg > 0) || !date) { hud('Enter gallons and price', 'i-info'); return; }
+  if (!(gal > 0) || !(ppg > 0) || !date) { haptic('error'); hud('Enter gallons and price', 'i-info'); return; }
+  haptic('success');
   const full = $('#ff-full').classList.contains('on');
   const id = el.dataset.id || ('f' + Date.now());
   const rec = { id, date, gal, ppg, odo, full };
@@ -1154,14 +1202,14 @@ function renderGarage() {
   }
   cars.forEach((v) => {
     const st = carStats(v), id = carId(v), live = isOnM() && S.mode === 'live' && VEH && carId(VEH) === id;
-    const ad = live ? (B && B.adapterName) || 'Connected' : S.mode === 'connecting' && S.car === id ? 'Connecting' : 'Parked';
+    const ad = live ? (B && B.adapterName) || 'Connected' : S.mode === 'connecting' && S.car === id ? 'Connecting' : '';
     h += '<button class="carcardg tap" data-act="openCar" data-id="' + esc(id) + '" aria-label="Open ' + esc(carNick(v)) + '">' +
-      '<div class="gph' + (heroPhoto(v) ? ' photo' : '') + '">' + heroArt('', v) + '</div><div class="gb">' +
-      '<div class="gt"><strong>' + esc(carNick(v)) + '</strong><span><i class="dot" style="background:' + (live ? 'var(--green)' : S.mode === 'connecting' && S.car === id ? 'var(--orange)' : 'var(--sec)') + '"></i>' + esc(ad) + '</span></div>' +
+      '<div class="gph' + (window.T3 && T3.snap(id) ? ' snap' : heroPhoto(v) ? ' photo' : '') + '">' + heroArt('', v) + '</div><div class="gb">' +
+      '<div class="gt"><strong>' + esc(carNick(v)) + '</strong>' + (ad ? '<span><i class="dot" style="background:' + (live ? 'var(--green)' : 'var(--orange)') + '"></i>' + esc(ad) + '</span>' : '') + '</div>' +
       '<span class="gf">' + esc(carFull(v) || 'Add details') + '</span>' +
       '<div class="gs num"><span><b>' + (st.odo !== null ? nf(st.odo) : '–') + '</b><span>Miles</span></span><span><b>' + (st.tank ? st.tank.toFixed(1) : '–') + '</b><span>Tank mpg</span></span>' +
-      '<span' + (st.codes ? ' class="orange"' : '') + '><b>' + (st.codes === null ? '–' : st.codes) + '</b><span>Codes</span></span></div>' +
-      (st.due ? '<div class="gd"><svg class="ic"><use href="#i-warn"/></svg><span class="grow">' + esc(st.due.n) + '</span><span class="v">' + esc(st.due.label) + '</span></div>' : '') +
+      '<span><b>' + (st.codes === null ? '–' : st.codes) + '</b><span>Codes</span></span></div>' +
+      (st.due ? '<div class="gd">' + (st.due.state === 'over' ? '<i class="sg caution" aria-hidden="true"></i>' : '<svg class="ic"><use href="#i-wrench"/></svg>') + '<span class="grow">' + esc(st.due.n) + '</span><span class="v">' + esc(st.due.label.replace(/ over$/, ' overdue')) + '</span></div>' : '') +
       '</div></button>';
   });
   if (cars.length) {
@@ -1300,27 +1348,33 @@ function svcStatus(v) {
   if (!v) return [];
   return svcLoad(v).items.map((it) => svcItemState(it, v)).sort((a, b) => SVC_RANK[a.state] - SVC_RANK[b.state] || (a.left === null ? 1e9 : a.left) - (b.left === null ? 1e9 : b.left));
 }
+const SVC_IC = { oil: 'i-oilcan', rotate: 'i-wheel', air: 'i-filter', cabin: 'i-filter', brakefluid: 'i-drop', coolant: 'i-thermo', plugs: 'i-bolt', trans: 'i-gears' };
 function renderService() {
   const el = $('#servicebody'); if (!el) return;
-  let h = '<div class="hhead"><span class="grow"></span>' + connLink() + '</div><div class="htitle"><h1>Service</h1></div>';
-  if (!VEH) { el.innerHTML = h + '<div class="firstrun"><svg class="ic"><use href="#i-wrench"/></svg><b>No vehicle open</b><span>Pick one in the Garage.</span><button class="btn primary tap" data-act="garage">Open Garage</button></div>'; return; }
-  const d = svcLoad(VEH), st = svcStatus(VEH), oil = st.find((x) => x.id === 'oil'), over = st.filter((x) => x.state === 'over').length, soon = st.filter((x) => x.state === 'soon').length;
-  h += '<div class="bign"><button class="tap" data-act="openSvc" data-id="oil"><b class="num">' + (oil && oil.life !== null ? Math.round(oil.life * 100) + '%' : '–') + '</b><span>Oil life</span></button>' +
-    '<button class="tap' + (over ? ' orange' : '') + '" data-act="openSvc" data-id="' + esc((st[0] || {}).id || 'oil') + '"><b class="num">' + (over || soon) + '</b><span>' + (over || !soon ? 'Overdue' : 'Due soon') + '</span></button></div>' +
-    '<button class="btn primary tap" data-act="logService" style="flex-shrink:0"><svg class="ic"><use href="#i-plus"/></svg>Log service</button>';
-  h += '<div class="cap">Coming up</div><div class="group">' + st.map((x) => '<button class="row tap" data-act="openSvc" data-id="' + esc(x.id) + '"><span class="grow">' + esc(x.n) + '</span><span class="val num' +
-    (x.state === 'over' ? ' orange' : x.state === 'soon' ? ' amber' : '') + '">' + esc(x.label) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') +
-    '<button class="row tap act" data-act="addSvc"><span class="grow">Add service item</span></button></div>';
+  let h = '<div class="hhead"><span class="grow"></span>' + connLink() + '</div><div class="pghead"><div><h1>Service</h1></div></div>' + alarmStrip();
+  if (!VEH) { el.innerHTML = h + '<div class="firstrun"><svg class="ic"><use href="#i-wrench"/></svg><b>No vehicle open</b><span>Pick one in the Garage.</span><button class="cta tap" data-act="garage">Open Garage</button></div>'; return; }
+  const v = VEH, d = svcLoad(v), st = svcStatus(v), oil = st.find((x) => x.id === 'oil'), odo = odoNow();
+  const lines = [[v.year, (v.model || '').replace(/^Tacoma\s*/, '') || v.make].filter(Boolean).join(' '), v.disp ? (+v.disp).toFixed(1) + 'L' + (v.cyl ? ' V' + v.cyl : '') : ''].filter(Boolean);
+  const life = oil && oil.life !== null ? Math.round(oil.life * 100) : null;
+  h += '<div class="card3 svhero"><div class="top"><div><b>' + esc(carNick(v)) + '</b>' + lines.map((x) => '<span>' + esc(x) + '</span>').join('') + '</div>' + vehPic(v) + '</div>' +
+    '<div class="bot"><button class="tap" data-act="openSvc" data-id="oil"><span>Oil life</span><b>' + (life === null ? '–' : life + '<small>%</small>') + '</b>' + (life === null ? '' : '<span class="bar"><i style="width:' + Math.max(0, Math.min(100, life)) + '%"></i></span>') + '</button>' +
+    '<button class="tap" data-act="vehicle"><span>Odometer</span><b>' + (odo !== null ? nf(odo) + '<small>mi</small>' : '<span style="font-size:17px;color:var(--blueT);font-weight:550">Add</span>') + '</b></button></div></div>';
+  h += '<div class="btnrow"><button class="cta tap" data-act="logService"><svg class="ic"><use href="#i-plus"/></svg>Log service</button><button class="cta ghost tap" data-act="scanReceipt"><svg class="ic"><use href="#i-receipt"/></svg>Scan receipt</button></div>';
+  // upcoming: overdue is the one thing here that carries a marker
+  h += '<div class="caprow"><div class="cap">Upcoming</div><button class="linkbtn tap" data-act="addSvc">Add item</button></div><div class="group">' + st.map((x) =>
+    '<button class="row tap" data-act="openSvc" data-id="' + esc(x.id) + '"><svg class="ic rowic" aria-hidden="true"><use href="#' + (SVC_IC[x.id] || 'i-wrench') + '"/></svg><span class="grow">' + esc(x.n) + '</span><span class="val num' + (x.state === 'over' ? ' orange' : '') + '">' +
+    esc(x.state === 'over' ? x.label.replace(/ over$/, ' overdue') : x.label) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') + '</div>';
   const codes = repairCodes();
-  if (codes.length) h += '<div class="cap">Repairs to check</div><div class="group">' + codes.map((c) => '<button class="row tap" data-act="openCode" data-code="' + esc(c) + '"><span class="grow">' + esc(repairName(c)) + '</span><span class="val">' + esc(c) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') + '</div>';
+  if (codes.length) h += '<div class="cap">Suggested checks</div><div class="group">' + codes.map((c) => '<button class="row tap" data-act="openCode" data-code="' + esc(c) + '"><svg class="ic rowic" aria-hidden="true"><use href="#i-wrench"/></svg><span class="grow">' + esc(repairName(c)) + '</span><span class="val">' + esc(c) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') + '</div>';
   const log = d.log.slice().sort((a, b) => (a.date < b.date ? 1 : -1)), yr = String(new Date().getFullYear());
   const spent = d.log.filter((x) => (x.date || '').startsWith(yr)).reduce((a, x) => a + (x.cost || 0), 0);
-  h += '<div class="cap">History</div><div class="group">' + (log.length ? log.slice(0, 3).map(logRow).join('') : '<div class="row"><span class="grow" style="color:var(--sec)">Nothing logged yet</span></div>') +
-    '<div class="row"><span class="grow">Spent in ' + yr + '</span><span class="val num">' + money(spent) + '</span></div>' +
-    (log.length > 3 ? '<button class="row tap act" data-act="svcHistory"><span class="grow">All history</span><span class="val">' + log.length + '</span></button>' : '') + '</div>';
+  h += '<div class="caprow"><div class="cap">Service history</div>' + (log.length > 3 ? '<button class="linkbtn tap" data-act="svcHistory">All ' + log.length + '</button>' : '') + '</div><div class="group">' +
+    (log.length ? log.slice(0, 3).map((x) => '<button class="row tap" data-act="logService" data-log="' + esc(x.id) + '"><svg class="ic rowic" aria-hidden="true"><use href="#' + (SVC_IC[(x.jobs || [])[0]] || 'i-wrench') + '"/></svg><span class="grow">' + esc(logJobs(x)) +
+      '<span class="sub2">' + esc([x.odo ? nf(x.odo) + ' mi' : '', shortDate(x.date + 'T12:00:00')].filter(Boolean).join(' · ')) + '</span></span><span class="val num">' + (x.cost ? money(x.cost) : '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('')
+      : '<div class="row"><span class="grow" style="color:var(--sec)">Nothing logged yet</span></div>') +
+    '<div class="row"><svg class="ic rowic" aria-hidden="true"><use href="#i-coins"/></svg><span class="grow">Spent in ' + yr + '</span><span class="val num">' + money(spent) + '</span></div></div>';
   const pace = milesPerDay();
-  h += '<div class="cap">Odometer</div><div class="group"><button class="row tap" data-act="vehicle"><span class="grow">Odometer</span><span class="val num">' + (odoNow() !== null ? nf(odoNow()) + ' mi' : 'Add') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
-    (pace ? '<div class="row"><span class="grow">Average month</span><span class="val num">' + nf(pace * 30.4) + ' mi</span></div>' : '') + '</div>';
+  if (pace) h += '<div class="group"><div class="row"><svg class="ic rowic" aria-hidden="true"><use href="#i-cal"/></svg><span class="grow">Average month</span><span class="val num">' + nf(pace * 30.4) + ' mi</span></div></div>';
   el.innerHTML = h;
 }
 const logRow = (x) => '<button class="row tap" data-act="logService" data-log="' + esc(x.id) + '"><span class="grow">' + esc(shortDate(x.date + 'T12:00:00') + ', ' + logJobs(x).toLowerCase()) + '</span><span class="val num">' + (x.cost ? money(x.cost) : '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
@@ -1330,7 +1384,7 @@ function logJobs(x) {
   const s = names.join(', ');
   return s.length > 34 ? s.slice(0, 32) + '…' : s || 'Service';
 }
-// Codes turn into the repair to check first (from the common causes list).
+// Each code's most likely cause to check first (from the common causes list). A suggestion, not a diagnosis.
 function repairCodes() {
   const list = S.codes && isOnM() ? S.codes.stored.concat(S.codes.pending) : VEH && VEH.lastCodes ? VEH.lastCodes.list : [];
   return list.filter((c, i) => list.indexOf(c) === i).slice(0, 6);
@@ -1410,8 +1464,9 @@ function logSheet(logId, pre, prefill) {
 function saveLogSheet() {
   const d = svcLoad(VEH), dr = S.logDraft || { jobs: [] };
   const date = $('#ls-date').value, odo = parseInt($('#ls-odo').value, 10) || null, other = $('#ls-other').value.trim();
-  if (!date) { hud('Pick a date', 'i-info'); return; }
-  if (!dr.jobs.length && !other) { hud('Pick the work done', 'i-info'); return; }
+  if (!date) { haptic('error'); hud('Pick a date', 'i-info'); return; }
+  if (!dr.jobs.length && !other) { haptic('error'); hud('Pick the work done', 'i-info'); return; }
+  haptic('success');
   const rec = { id: dr.id || 'v' + Date.now().toString(36), date, odo, jobs: dr.jobs.slice(), other, cost: parseFloat($('#ls-cost').value) || 0,
     by: $('#ls-by').value.trim(), notes: $('#ls-notes').value.trim(), photo: dr.photo || '' };
   const i = d.log.findIndex((l) => l.id === rec.id);
@@ -1517,67 +1572,215 @@ function connLink() {
   const c = S.mode === 'live' ? 'var(--green)' : S.mode === 'connecting' ? 'var(--orange)' : 'var(--sec)';
   return '<button class="connlink tap" data-act="settings" aria-label="Adapter ' + (S.mode === 'live' ? 'connected' : S.mode === 'connecting' ? 'connecting' : 'not connected') + '"><i class="dot" style="background:' + c + '"></i>' + esc(name) + '</button>';
 }
+// Needs attention: Drive Health findings and engine codes (maintenance has its own section below them).
 function homeIssues() {
   const out = [], on = isOnM(), sev = { urgent: 0, warn: 1, watch: 2 };
-  if (on && HL.d) HL.d.list().forEach((f) => out.push({ sev: f.level, title: f.title, right: '', attr: 'data-go="health"' }));
-  if (on && S.codes) {
-    S.codes.stored.forEach((c) => out.push({ sev: 'warn', title: dtcShort(c), right: c, attr: 'data-act="openCode" data-code="' + esc(c) + '"' }));
-    S.codes.pending.forEach((c) => out.push({ sev: 'watch', title: dtcShort(c), right: c, attr: 'data-act="openCode" data-code="' + esc(c) + '"' }));
-  } else if (!on && VEH && VEH.lastCodes) VEH.lastCodes.list.forEach((c) => out.push({ sev: 'watch', title: dtcShort(c), right: c, attr: 'data-act="openCode" data-code="' + esc(c) + '"' }));
-  svcStatus().forEach((x) => { if (x.state === 'over' || x.state === 'soon') out.push({ sev: x.state === 'over' ? 'warn' : 'watch', title: x.n, right: x.label, attr: 'data-act="openSvc" data-id="' + esc(x.id) + '"' }); });
+  if (on && HL.d) HL.d.list().forEach((f) => out.push({ sev: f.level, title: f.title, sub: '', attr: 'data-go="health"', glyph: f.level === 'urgent' ? 'urgent' : f.level === 'warn' ? 'caution' : '', icon: 'i-pulse' }));
+  const code = (c, s) => out.push({ sev: s, title: c, sub: dtcShort(c) + (s === 'watch' && on ? ' · pending' : ''), attr: 'data-act="openCode" data-code="' + esc(c) + '"', code: true, icon: 'i-engine' });
+  if (on && S.codes) { S.codes.stored.forEach((c) => code(c, 'warn')); S.codes.pending.forEach((c) => code(c, 'watch')); }
+  else if (!on && VEH && VEH.lastCodes) VEH.lastCodes.list.forEach((c) => code(c, 'watch'));
+  if (VEH) svcStatus().filter((x) => x.state === 'over').forEach((x) => out.push({ sev: 'warn', title: x.n, sub: x.label.replace(/ over$/, ' overdue'), attr: 'data-act="openSvc" data-id="' + esc(x.id) + '"', icon: 'i-wrench', glyph: 'caution' }));
   return out.sort((a, b) => sev[a.sev] - sev[b.sev]);
 }
 function dtcShort(c) {
   const t = dtcText(c, makeKeyNow()) || c;
   return t.replace(/\s*\(.*?\)\s*/g, ' ').replace(/Evaporative Emission( Control)? System/i, 'Fuel vapor system').replace(/\s+/g, ' ').trim();
 }
+// What needs the driver's attention right now, from the existing severity logic only: the check engine
+// light, Drive Health findings, and live readings past the app's alert levels. Saved codes, due dates and
+// counts are information and never raise this.
+// The urgent banner, small, for the top of the other pages, so it can't be missed away from Home.
+function alarmStrip() {
+  const at = attention(); if (at.level !== 'urgent') return '';
+  const u = at.items.filter((x) => x.level === 'urgent');
+  return '<button class="alarm mini tap' + (Date.now() - (S.alarmAt || 0) < 600 ? ' enter' : '') + '" ' + u[0].attr + ' role="alert"><i class="sg urgent" aria-hidden="true"></i><span><b>' + esc(u[0].title) + '</b></span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
+}
+function attention() {
+  const items = [], on = isOnM();
+  if (on) {
+    const R = { cool: 1, volt: 1 };
+    Object.keys(R).forEach((k) => {
+      const l = readLevel(k, D[k]); if (!l) return;
+      const title = k === 'cool' ? (l === 'red' ? 'Engine running hot' : 'Coolant temperature high') : (l === 'red' ? 'Battery voltage low' : 'Battery voltage out of range');
+      items.push({ level: l === 'red' ? 'urgent' : 'caution', title, sub: k === 'cool' ? tempStr(D.cool) : D.volt.toFixed(1) + ' V', attr: 'data-go="live"' });
+    });
+    if (HL.d) HL.d.list().forEach((f) => { if (f.level === 'urgent' || f.level === 'warn') items.push({ level: f.level === 'urgent' ? 'urgent' : 'caution', title: f.title, sub: '', attr: 'data-go="health"' }); });
+    if (S.codes && S.codes.mil) items.push({ level: 'caution', title: 'Check engine light on', sub: '', attr: 'data-go="codes"' });
+  }
+  items.sort((a, b) => (a.level === 'urgent' ? 0 : 1) - (b.level === 'urgent' ? 0 : 1));
+  return { level: items.length ? items[0].level : '', items };
+}
 const ISSUE_IC = { urgent: ['i-oct', 'red', 'Urgent'], warn: ['i-warn', 'orange', 'Check soon'], watch: ['i-eye', 'amber', 'Watch'] };
+const reducedMotion = () => !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+// Set a changing number. The new value rises 3px into place, at most once every 300 ms so fast
+// updates don't keep restarting it; the text itself is always the latest reading.
+function setNum(el, txt) {
+  if (!el || el.textContent === txt) return;
+  el.textContent = txt;
+  const now = Date.now();
+  if (reducedMotion() || now - (el._tk || 0) < 300 || el._tk === undefined) { if (el._tk === undefined) el._tk = 0; return; }
+  el._tk = now;
+  const b = el.classList.contains('tickA');
+  el.classList.toggle('tickA', !b); el.classList.toggle('tickB', b);
+}
+function vehLine(v) {
+  if (!v) return '';
+  return [v.year, v.make, v.model].filter(Boolean).join(' ') + (v.disp ? ' ' + (+v.disp).toFixed(1) + 'L' + (v.cyl ? ' V' + v.cyl : '') : '');
+}
+// Big vehicle picture: a photo fills the stage edge to edge; a cut-out (transparent PNG) or the
+// drawing stands on the page.
+function vehStage(v) {
+  const ph = heroPhoto(v), cut = ph && /^data:image\/png/.test(ph.url);
+  return '<div class="vstage' + (ph ? (cut ? ' cut' : ' photo') : ' art') + '" aria-label="' + esc(v ? carNick(v) : 'Vehicle') + '">' + heroArt('', v) + '</div>';
+}
+// The Home stage: a seamless studio (wall into floor, a pool of light where the truck stands). Pure CSS.
+function landSVG() { return '<div class="hm-land" aria-hidden="true"></div>'; }
+function homeSub(v) {
+  if (!v) return '';
+  const nick = carNick(v).toLowerCase(), words = String(v.model || '').split(/\s+/).filter((w) => w && !nick.includes(w.toLowerCase()));
+  const model = words.length && words.length < String(v.model || '').split(/\s+/).length ? words.join(' ') : [v.make, v.model].filter(Boolean).join(' ');
+  return [v.year, model].filter(Boolean).join(' ') + (v.disp ? ' ' + (+v.disp).toFixed(1) + 'L' + (v.cyl ? ' V' + v.cyl : '') : '');
+}
+// The picture in the stage: the 3D model if one is saved for this car, else a photo, else nothing made up.
+function stageView(v, no3d) {
+  const id = v && carId(v);
+  if (!no3d && id && window.T3 && T3.has(id)) return { html: '', t3: id };
+  const ph = heroPhoto(v);
+  if (ph) {
+    const cut = /^data:image\/png/.test(ph.url);
+    return { html: '<img class="carphoto' + (cut ? '' : ' fill') + '" src="' + esc(ph.url) + '" alt="' + esc(vehTitle(v)) + '"' + (v === VEH ? ' onerror="__heroImgFail(this)"' : '') + '>' + (ph.credit ? '<span class="credit">' + esc(ph.credit) + '</span>' : '') };
+  }
+  return { html: '<div class="hm-empty"><svg class="ic"><use href="#i-truck"/></svg>' + (v ? '<button class="linkbtn tap" data-act="vehicle">Add a 3D model or photo</button>' : '') + '</div>' };
+}
+// Real tank mpg history (full-to-full fill-ups), oldest first; nothing is made up.
+function tankHistory() {
+  const r = fillMPGs();
+  return r.sorted.filter((x) => r.mpg[x.id]).map((x) => r.mpg[x.id]);
+}
+function sparkSVG(vals) {
+  if (vals.length < 3) return '';
+  const v = vals.slice(-12), mn = Math.min.apply(null, v), mx = Math.max.apply(null, v), W = 180, H = 60, p = 5;
+  const pt = (x, i) => [p + (i * (W - 2 * p)) / (v.length - 1), H - p - (mx === mn ? 0.5 : (x - mn) / (mx - mn)) * (H - 2 * p)];
+  const pts = v.map(pt), last = pts[pts.length - 1], line = pts.map((q) => q[0].toFixed(1) + ',' + q[1].toFixed(1)).join(' ');
+  return '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="Tank mpg over the last ' + v.length + ' fill-ups, from ' + v[0].toFixed(1) + ' to ' + v[v.length - 1].toFixed(1) + '">' +
+    '<defs><linearGradient id="sp-a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--blueT)" stop-opacity=".28"/><stop offset="1" stop-color="var(--blueT)" stop-opacity="0"/></linearGradient></defs>' +
+    '<polygon class="spark-area" fill="url(#sp-a)" points="' + pts[0][0].toFixed(1) + ',' + H + ' ' + line + ' ' + last[0].toFixed(1) + ',' + H + '"/>' +
+    '<polyline class="spark" points="' + line + '"/><circle class="spark-dot" cx="' + last[0].toFixed(1) + '" cy="' + last[1].toFixed(1) + '" r="4"/></svg>';
+}
+// Smoothly count a number to its new value (about a third of a second). The final text is always the
+// exact latest reading; with Reduce Motion it just changes.
+const TW = new Set();
+let twRaf = 0;
+function tweenNum(el, v, f) {
+  if (!el) return;
+  if (v === undefined || v === null || Number.isNaN(v)) { el._tv = undefined; el._tw = null; TW.delete(el); el.textContent = '—'; return; }
+  const from = el._tw ? el._tw.cur : el._tv;
+  el._tv = v; el._fmt = f;
+  if (from === undefined || reducedMotion() || Math.abs(from - v) < 1e-9) { el._tw = null; TW.delete(el); el.textContent = f(v); return; }
+  el._tw = { a: from, b: v, t0: performance.now(), cur: from };
+  TW.add(el);
+  if (!twRaf) twRaf = requestAnimationFrame(twStep);
+}
+function twStep(t) {
+  twRaf = 0;
+  TW.forEach((el) => {
+    const w = el._tw; if (!w || !el.isConnected) { TW.delete(el); return; }
+    const k = Math.min(1, (t - w.t0) / 360), e = 1 - Math.pow(1 - k, 3);
+    w.cur = w.a + (w.b - w.a) * e;
+    el.textContent = el._fmt(k >= 1 ? w.b : w.cur);
+    if (k >= 1) { el._tw = null; TW.delete(el); }
+  });
+  if (TW.size) twRaf = requestAnimationFrame(twStep);
+}
+const f0 = (x) => nf(Math.round(x)), f1 = (x) => x.toFixed(1);
 function renderHome() {
   const c = $('#carcard'); if (!c) return;
   const on = isOnM(), v = VEH, hc = $('#h-conn');
-  if (hc) hc.innerHTML = connLink();
-  let h = '<div class="htitle"><h1><b>' + esc(v ? carNick(v) : 'Scanner') + '</b></h1>' + (v ? '<button class="iconbtn tap" data-act="vehicle" aria-label="Edit ' + esc(carNick(v)) + '"><svg class="ic" style="width:21px;height:21px"><use href="#i-pencil"/></svg></button>' : '') + '</div>';
+  if (hc) hc.innerHTML = S.mode === 'demo' ? '<button class="connlink tap" data-act="disconnect" style="color:var(--blueT);font-size:17px">Exit demo</button>' : '';
+  const name = (B && B.adapterName) || (S.pending && S.pending.adapterName) || store.get('adapter', '') || 'adapter';
   const engineOn = D.rpm !== undefined && D.rpm > 300;
-  const sub = S.mode === 'demo' ? ['Demo data', 'blue'] : S.mode === 'live' ? [D.rpm === undefined ? 'Connected' : engineOn ? 'Engine running' : 'Engine off', ''] :
-    S.mode === 'connecting' ? [/Reconnect/.test(S.status) ? 'Reconnecting…' : 'Connecting…', 'orange'] : v ? ['Not connected', ''] : ['', ''];
-  if (sub[0]) h += '<div class="hsub ' + sub[1] + '">' + esc(sub[0]) + '</div>';
+  const conn = S.mode === 'demo' ? ['demo', 'Demo data'] : S.mode === 'live' ? ['live', name + ' connected'] :
+    S.mode === 'connecting' ? ['conn', /Reconnect/.test(S.status) ? 'Reconnecting…' : 'Connecting…'] : ['', 'Not connected'];
   if (!v && S.mode === 'off') {
-    c.innerHTML = h + '<div class="firstrun"><svg class="ic"><use href="#i-truck"/></svg><b>No vehicle yet</b><span>Plug in the adapter and turn the key.</span>' +
-      '<button class="btn primary tap" data-act="connect">Connect adapter</button><button class="btn link tap" data-act="demo">Try demo</button></div>';
+    c.innerHTML = '<div class="hm-id" style="position:static"><div class="hm-name"><h1>Scanner</h1></div></div><div class="firstrun"><svg class="ic"><use href="#i-truck"/></svg><b>No vehicle yet</b><span>Plug in the adapter and turn the key.</span>' +
+      '<button class="cta tap" data-act="connect">Connect adapter</button><button class="linkbtn tap" data-act="demo">Try demo</button></div>';
     renderRoots();
     return;
   }
-  if (S.mode === 'connecting') {
-    h += '<div class="carrow" style="padding:6px 4px"><div class="spin"></div><div class="grow"><b style="font-size:17px">' + (/Reconnect/.test(S.status) ? 'Reconnecting' : 'Connecting') + '</b><span class="s">' + esc(S.status) + '</span></div></div>' +
-      '<button class="btn tap" data-act="cancelConnect" style="height:44px;flex-shrink:0">Cancel</button>';
-  }
-  // two big numbers: mpg and codes
-  const tm = tripMPG(F.trip), last = F.trips.length ? tripMPG(F.trips[F.trips.length - 1]) : null, tank = fillMPGsOf(F.fills);
-  const mpg = on && tm ? [tm, 'Trip mpg'] : last ? [last, 'Last trip mpg'] : tank ? [tank, 'Tank mpg'] : [null, 'Trip mpg'];
+  const sv = stageView(v);
+  let h = '<div class="hm-stage">' + landSVG() +
+    '<div class="hm-id"><div class="hm-name"><h1>' + esc(v ? carNick(v) : 'Scanner') + '</h1>' +
+    (v ? '<button class="iconbtn tap" data-act="vehicle" aria-label="Edit ' + esc(carNick(v)) + '"><svg class="ic" style="width:21px;height:21px"><use href="#i-pencil"/></svg></button>' : '') + '</div>' +
+    (v ? '<div class="hm-sub">' + esc(homeSub(v)) + '</div>' : '') +
+    '<div class="hm-chips"><button class="lamp tap ' + conn[0] + '" data-act="settings"><i class="dot"></i>' + esc(conn[1]) + '</button>' +
+    (on ? '<span class="lamp" id="h-eng"' + (D.rpm === undefined ? ' hidden' : '') + '><span>' + (engineOn ? 'Engine running' : 'Engine off') + '</span></span>' : '') +
+    (on && S.codes && S.codes.mil ? '<button class="lamp tap" data-go="codes" style="color:var(--label)"><i class="sg caution" aria-hidden="true"></i>Check engine light on</button>' : '') + '</div></div>' +
+    '<div class="hm-view" id="hm-view">' + sv.html + '</div>' +
+    (sv.t3 ? '<button class="hm-reset tap" id="hm-reset"><svg class="ic"><use href="#i-orbit"/></svg>Front view</button>' : '') + '</div>';
+  const at = attention();
+  if (at.level === 'urgent') { const u = at.items.filter((x) => x.level === 'urgent');
+    h += '<button class="alarm tap' + (Date.now() - (S.alarmAt || 0) < 600 ? ' enter' : '') + '" ' + u[0].attr + ' role="alert"><i class="sg urgent" aria-hidden="true"></i><span><b>' + esc(u[0].title) + '</b>' + (u.length > 1 ? '<span>and ' + (u.length - 1) + ' more</span>' : u[0].sub ? '<span>' + esc(u[0].sub) + '</span>' : '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>'; }
+  // odometer and codes
+  const odo = odoNow();
   const n = on && S.codes ? S.codes.stored.length + S.codes.pending.length : !on && v && v.lastCodes ? v.lastCodes.list.length : null;
-  const codesLabel = on ? (S.codesLoading && !S.codes ? 'Reading codes' : 'Codes') : v && v.lastCodes ? 'Saved codes' : 'Codes';
-  h += '<div class="bign"><button class="tap" data-act="openMpg" data-mode="trip"><b class="num" id="h-mpg">' + (mpg[0] ? mpg[0].toFixed(1) : '–') + '</b><span id="h-mpgl">' + mpg[1] + '</span></button>' +
-    '<button class="tap' + (n ? ' orange' : '') + '" data-go="codes"><b class="num" id="h-codes">' + (n === null ? '–' : n) + '</b><span>' + codesLabel + '</span></button></div>';
-  if (S.mode === 'off') h += '<button class="btn primary tap" data-act="connect" style="flex-shrink:0">Connect to ' + esc(store.get('adapter', '') || 'adapter') + '</button>' +
-    (store.get('adapter', '') ? '' : '<button class="btn link tap" data-act="demo" style="flex-shrink:0">Try demo</button>');
+  h += '<div class="hm-odo vstate"><button class="odo tap" data-act="tab" data-t="service" aria-label="Odometer">' + (odo !== null ? '<b>' + nf(odo) + '</b><small>mi</small>' : '<span class="add">Add odometer</span>') + '</button>' +
+    (n ? '<button class="codechip tap" data-go="codes"><svg class="ic"><use href="#i-engine"/></svg><span><span id="h-codes">' + n + '</span> ' + (on ? (n === 1 ? 'code' : 'codes') : 'saved ' + (n === 1 ? 'code' : 'codes')) + '</span></button>'
+      : n === 0 ? '<button class="codechip ok tap" data-go="codes"><svg class="ic"><use href="#i-check"/></svg><span><span id="h-codes">0</span> codes</span></button>' : '') + '</div>';
+  if (S.mode === 'connecting') {
+    h += '<div class="carrow card3" style="padding:14px 16px"><div class="spin"></div><div class="grow"><b style="font-size:17px">' + (/Reconnect/.test(S.status) ? 'Reconnecting' : 'Connecting') + '</b><span class="s">' + esc(S.status) + '</span></div>' +
+      '<button class="btn tap" data-act="cancelConnect" style="height:40px;flex-shrink:0">Cancel</button></div>';
+  }
+  // three tiles: live readings when connected; saved summaries (labeled) when not
+  const tank = fillMPGsOf(F.fills), tm = tripMPG(F.trip);
+  const T_ = (cls, attr, icon, inner, label) => '<button class="htile tap ' + cls + '" ' + attr + '><svg class="ic"><use href="#' + icon + '"/></svg><span>' + label + '</span><b>' + inner + '</b></button>';
+  const due = svcStatus().filter((x) => x.state === 'over' || x.state === 'soon');
+  if (on || (S.mode === 'connecting' && B === null && NAT.held)) {
+    h += '<div class="htiles metrics">' +
+      T_('', 'data-go="live"', 'i-gaugeic', '<span class="readv" id="h-rpm">—</span>', 'RPM') +
+      T_('', 'data-go="live" id="h-coolc"', 'i-thermo', '<span class="readv" id="h-cool">—</span><small>°' + (unit('cool') === '°C' ? 'C' : 'F') + '</small>', 'Coolant') +
+      T_('', 'data-go="live" id="h-voltc"', 'i-batt', '<span class="readv" id="h-volt">—</span><small>V</small>', 'Battery') +
+      '<button class="levelbar tap" data-go="live" id="h-fuelc"' + (D.fuel === undefined ? ' hidden' : '') + ' aria-label="Fuel level"><svg class="ic"><use href="#i-pump"/></svg><span class="lb">Fuel</span>' +
+      '<span class="scale"><span class="trk"><i id="h-fuelbar" style="width:' + (D.fuel || 0) + '%"></i></span><span class="ef"><span>E</span><span>½</span><span>F</span></span></span><b><span id="h-fuel">' + (D.fuel === undefined ? '—' : Math.round(D.fuel)) + '</span><small>%</small></b></button></div>';
+  } else {
+    const o = svcStatus().find((x) => x.id === 'oil');
+    h += '<div class="htiles metrics">' +
+      T_('', 'data-act="openMpg" data-mode="fills"', 'i-pump', '<span id="h-mpg">' + (tank ? tank.toFixed(1) : '–') + '</span>', 'Tank mpg') +
+      T_('', 'data-act="tab" data-t="service"', 'i-oilcan', o && o.life !== null ? Math.round(o.life * 100) + '<small>%</small>' : '–', 'Oil life') +
+      T_('', 'data-act="tab" data-t="service"', 'i-wrench', due.length + '<small>due</small>', 'Service') + '</div>';
+  }
+  // the main action
+  if (on) h += '<button class="cta tap" data-act="scanVehicle"><svg class="ic"><use href="#i-scan"/></svg>' + (S.codesLoading ? 'Scanning…' : 'Scan vehicle') + '</button>';
+  else if (S.mode === 'off') h += '<button class="cta tap" data-act="connect"><svg class="ic"><use href="#i-bt"/></svg>Connect to ' + esc(store.get('adapter', '') || 'adapter') + '</button>' +
+    (store.get('adapter', '') ? '' : '<button class="linkbtn tap" data-act="demo">Try demo</button>');
+  // maintenance and diagnostics
+  const over = due.filter((x) => x.state === 'over'), first = over[0] || due[0];
+  const msub = first ? [first.n + (first.state === 'over' ? ' overdue' : ' due soon'), first.state === 'over' ? 'orange' : 'amber'] : [svcStatus().some((x) => x.state !== 'unset') ? 'Up to date' : 'Set up', ''];
+  const dsub = n ? [n + (n === 1 ? ' code' : ' codes'), ''] : n === 0 ? ['No codes', ''] : [on ? 'Not read yet' : 'Connect to read', ''];
+  const chev = '<svg class="ic chev"><use href="#i-chev-r"/></svg>';
+  h += '<div class="duo"><button class="tap" data-act="tab" data-t="service"><span class="bubble"><svg class="ic"><use href="#i-wrench"/></svg></span><b>Maintenance</b><span class="s">' + esc(msub[0]) + '</span>' + chev + '</button>' +
+    '<button class="tap" data-act="tab" data-t="diag"><span class="bubble"><svg class="ic"><use href="#i-search"/></svg></span><b>Diagnostics</b><span class="s">' + esc(dsub[0]) + '</span>' + chev + '</button></div>';
+  // problems, most serious first
   const iss = homeIssues();
   if (iss.length) {
-    h += '<div class="cap">Needs attention</div><div class="group">' + iss.slice(0, 6).map((x) => {
-      const ic = ISSUE_IC[x.sev] || ISSUE_IC.watch;
-      return '<button class="row tap issue" ' + x.attr + '><svg class="ic sev ' + ic[1] + '" role="img" aria-label="' + ic[2] + '"><use href="#' + ic[0] + '"/></svg><span class="grow" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + esc(x.title) +
-        '</span><span class="val' + (x.sev === 'urgent' ? ' red' : '') + '">' + esc(x.right) + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
+    h += '<div class="cap">Needs attention</div><div class="group issues">' + iss.slice(0, 6).map((x) => {
+      const g = x.glyph ? '<i class="sg ' + x.glyph + '" role="img" aria-label="' + (x.glyph === 'urgent' ? 'Urgent' : 'Needs attention') + '"></i>' : '';
+      return '<button class="row tap two issue" ' + x.attr + '><svg class="ic rowic" aria-hidden="true"><use href="#' + (x.icon || 'i-info') + '"/></svg><span class="grow"><b' + (x.glyph === 'urgent' ? ' style="color:var(--redT)"' : '') + '>' + g + esc(x.title) + '</b>' +
+        (x.sub ? '<span>' + esc(x.sub) + '</span>' : '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
     }).join('') + '</div>';
   }
-  if (on || (S.mode === 'connecting' && B === null && NAT.held)) {
-    const R = (k, name, id) => '<button class="row tap" data-go="live"><span class="grow">' + name + '</span><span class="readv" id="' + id + '">—</span><span class="readu">' + (k === 'volt' ? 'V' : k === 'cool' ? unit('cool') : unit(k)) + '</span></button>';
-    h += '<div class="cap">Readings</div><div class="group">' + R('cool', 'Coolant', 'h-cool') + R('volt', 'Battery', 'h-volt') + R('rpm', 'Engine speed', 'h-rpm') + R('speed', 'Speed', 'h-spd') + '</div>';
-  }
-  const rd = S.ready, odo = odoNow();
-  h += '<div class="group" style="margin-top:12px">' +
-    '<button class="row tap" data-go="ready"><span class="grow">Emissions readiness</span><span class="val num" id="h-ready">' + (on && rd ? rd.monitors.filter((m) => m.ready).length + ' of ' + rd.monitors.length : on ? 'Check' : '–') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
-    '<button class="row tap" data-go="health"><span class="grow">Drive Health</span><span class="val" id="hc-sub"></span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
-    '<button class="row tap" data-act="tab" data-t="service"><span class="grow">Odometer</span><span class="val num">' + (odo !== null ? nf(odo) + ' mi' : 'Add') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button></div>';
+  // fuel economy: trip mpg while driving, else the tank average with its real history
+  const hist = tankHistory();
+  if (on && tm) h += '<button class="econ tap" data-act="openMpg" data-mode="trip"><span class="top"><span>Fuel economy</span><em>This trip</em></span><span class="mid"><b class="num"><span id="h-tmpg">' + tm.toFixed(1) + '</span><small>mpg</small></b>' + sparkSVG(hist) + '</span></button>';
+  else if (tank) h += '<button class="econ tap" data-act="openMpg" data-mode="fills"><span class="top"><span>Fuel economy</span><em>' + (hist.length >= 3 ? 'Last ' + Math.min(12, hist.length) + ' tanks' : 'Last tank') + '</em></span><span class="mid"><b class="num">' + tank.toFixed(1) + '<small>mpg</small></b>' + sparkSVG(hist) + '</span></button>';
+  const rd = S.ready;
+  h += '<div class="group">' +
+    '<button class="row tap" data-go="ready"><svg class="ic rowic"><use href="#i-leaf"/></svg><span class="grow">Emissions readiness</span><span class="val num" id="h-ready">' + (on && rd ? rd.monitors.filter((m) => m.ready).length + ' of ' + rd.monitors.length : on ? 'Check' : '–') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>' +
+    '<button class="row tap" data-go="health"><svg class="ic rowic"><use href="#i-pulse"/></svg><span class="grow">Drive Health</span><span class="val" id="hc-sub"></span><svg class="ic chev"><use href="#i-chev-r"/></svg></button></div>';
   c.innerHTML = h;
+  if (sv.t3) T3.attach($('#hm-view'), sv.t3, $('#hm-reset')).then((ok) => {
+    const vv = $('#hm-view'); if (ok || !vv || vv.querySelector('canvas')) return;
+    vv.innerHTML = stageView(v, true).html; const rb = $('#hm-reset'); if (rb) rb.remove();   // no WebGL or no file: photo instead
+  });
   renderRoots();
   renderHealthCard();
   updateHome();
@@ -1590,18 +1793,22 @@ function renderRoots() {
   if (G.shown) renderGarage();
 }
 function updateHome() {
-  const set = (id, v, cls) => { const e = $(id); if (e) { e.textContent = v; if (cls !== undefined) e.className = 'readv' + (cls ? ' ' + cls : ''); } };
   if (!isOnM()) { updateFuelCard(); return; }
   const lv = (k, v) => { const l = readLevel(k, v); return l === 'red' ? 'red' : l === 'orange' ? 'orange' : ''; };
-  set('#h-rpm', fmt('rpm', D.rpm), ''); set('#h-spd', fmt('speed', D.speed), '');
-  set('#h-cool', D.cool === undefined ? '—' : String(Math.round(conv('cool', D.cool))), lv('cool', D.cool));
-  set('#h-volt', D.volt ? D.volt.toFixed(1) : '—', lv('volt', D.volt));
+  const wrap = (id, lvl) => { const w = $(id); if (w) w.className = 'htile tap' + (lvl ? ' ' + lvl : ''); };
+  tweenNum($('#h-rpm'), D.rpm, f0);
+  tweenNum($('#h-cool'), D.cool === undefined ? undefined : conv('cool', D.cool), f0); wrap('#h-coolc', lv('cool', D.cool));
+  tweenNum($('#h-volt'), D.volt || undefined, f1); wrap('#h-voltc', lv('volt', D.volt));
+  const fc = $('#h-fuelc');
+  if (fc) { fc.hidden = D.fuel === undefined; if (D.fuel !== undefined) { tweenNum($('#h-fuel'), D.fuel, f0); const b = $('#h-fuelbar'); b.style.width = Math.max(0, Math.min(100, D.fuel)) + '%'; b.classList.toggle('low', D.fuel < 15); } }
+  const eng = $('#h-eng');
+  if (eng) { eng.hidden = D.rpm === undefined; eng.lastChild.textContent = D.rpm > 300 ? 'Engine running' : 'Engine off'; }
   updateFuelCard();
   if (Date.now() - (HL.cardAt || 0) > 2000) { HL.cardAt = Date.now(); renderHealthCard(); }
 }
 function updateFuelCard() {
-  const t = F.trip, m = tripMPG(t), e = $('#h-mpg');
-  if (e && isOnM() && m) { e.textContent = m.toFixed(1); const l = $('#h-mpgl'); if (l) l.textContent = 'Trip mpg'; }
+  const t = F.trip, m = tripMPG(t), e = $('#h-tmpg');
+  if (e && isOnM() && m) setNum(e, m.toFixed(1));
   odoTick();
 }
 // Tank mpg from any car's fill-ups (newest full-to-full).
@@ -1620,7 +1827,8 @@ async function loadCodes() {
     const r = await job(() => B.codes());
     S.codes = r; S.ff = r.ff; if (r.ready) S.ready = r.ready;
     if (r.ok && VEH && S.mode === 'live') { VEH.lastCodes = { at: Date.now(), list: r.stored.concat(r.pending) }; saveVeh(VEH); }
-  } catch (e) { S.codes = { ok: false, mil: false, stored: [], pending: [], permanent: [] }; }
+    haptic(r.ok ? 'success' : 'error');
+  } catch (e) { S.codes = { ok: false, mil: false, stored: [], pending: [], permanent: [] }; haptic('error'); }
   S.codesLoading = false; renderCodes(); renderTiles();
 }
 function codeRows(list, tag, cls) {
@@ -1633,12 +1841,12 @@ function renderCodes() {
   if (S.codesLoading && !S.codes) { el.innerHTML = '<div class="loading"><div class="spin"></div>Reading codes...</div>'; return; }
   if (!S.codes) { el.innerHTML = ''; return; }
   const c = S.codes, n = c.stored.length + c.pending.length + c.permanent.length;
-  let h = '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0"><span class="dot" style="background:' + (c.mil ? 'var(--red)' : 'var(--green)') + '"></span><b style="font-size:17px;font-weight:600;flex:1">Check engine light ' + (c.mil ? 'on' : 'off') + '</b>' +
+  let h = '<div style="display:flex;align-items:center;gap:8px;flex-shrink:0">' + (c.mil ? '<i class="sg caution" aria-hidden="true"></i>' : '<span class="dot" style="background:var(--ter)"></span>') + '<b style="font-size:17px;font-weight:600;flex:1">Check engine light ' + (c.mil ? 'on' : 'off') + '</b>' +
     (S.codesLoading ? '<div class="spin" style="width:18px;height:18px"></div>' : '') + '</div>';
   if (!c.ok) h += '<div class="empty"><svg class="ic" style="color:var(--orangeT)"><use href="#i-warn"/></svg><b>Couldn’t read codes</b>Check the key is on, then tap Refresh.</div>';
-  else if (!n) h += '<div class="empty"><svg class="ic" style="color:var(--greenT)"><use href="#i-checkc"/></svg><b>No codes stored</b>The engine computer has no trouble codes.</div>';
+  else if (!n) h += '<div class="empty"><svg class="ic" style="color:var(--sec)"><use href="#i-checkc"/></svg><b>No codes stored</b>The engine computer has no trouble codes.</div>';
   else {
-    if (c.stored.length) h += '<div class="cap">Stored</div><div class="group">' + codeRows(c.stored, 'Stored', 'red') + '</div>';
+    if (c.stored.length) h += '<div class="cap">Stored</div><div class="group">' + codeRows(c.stored, 'Stored', 'gray') + '</div>';
     if (c.pending.length) h += '<div class="cap">Pending</div><div class="group">' + codeRows(c.pending, 'Pending', 'orange') + '</div>';
     if (c.permanent.length) h += '<div class="cap">Permanent</div><div class="group">' + codeRows(c.permanent, 'Permanent', 'gray') + '</div><p class="foot">Permanent codes clear themselves after the repair and a few drive cycles.</p>';
   }
@@ -1677,7 +1885,7 @@ function renderReady() {
   const r = 46, C = 2 * Math.PI * r, seg = C / N, gap = N > 1 ? 6 : 0;
   let ring = '<circle cx="55" cy="55" r="' + r + '" fill="none" stroke="var(--fill)" stroke-width="11"/>';
   mons.forEach((m, i) => {
-    ring += '<circle cx="55" cy="55" r="' + r + '" fill="none" stroke="' + (m.ready ? 'var(--green)' : 'var(--orange)') + '" stroke-width="11" stroke-linecap="round" stroke-dasharray="' +
+    ring += '<circle cx="55" cy="55" r="' + r + '" fill="none" stroke="' + (m.ready ? 'var(--label)' : 'var(--t-ink2)') + '" stroke-opacity="' + (m.ready ? '.85' : '.45') + '" stroke-width="9" stroke-linecap="round" stroke-dasharray="' +
       Math.max(1, seg - gap - 5).toFixed(2) + ' ' + (C - seg + gap + 5).toFixed(2) + '" stroke-dashoffset="' + (-(i * seg) - gap / 2).toFixed(2) + '" transform="rotate(-90 55 55)"/>';
   });
   const notReady = mons.filter((m) => !m.ready);
@@ -1685,9 +1893,9 @@ function renderReady() {
     '<p><b>' + (notReady.length ? notReady.length + ' not ready' : 'All ready') + '</b>' + (notReady.length ? 'Many states allow one incomplete monitor on 2001+ vehicles. Monitors complete after normal driving.' : 'Ready for an emissions inspection.') + '</p></div>' +
     '<div class="group">' + mons.map((m) => {
       const link = monLink(m.name), bad = link === 'tests' ? groupFails(MON_GROUP[m.name]) : 0;
-      const inner = '<span class="grow">' + m.name + '</span>' + (bad ? '<span class="chip red">' + bad + ' failed</span>' : '') +
-        (m.ready ? '<svg class="ic" style="color:var(--greenT)"><use href="#i-check"/></svg><span class="val" style="width:84px">Ready</span>'
-          : '<svg class="ic" style="color:var(--orangeT)"><use href="#i-clock"/></svg><span class="val" style="width:84px;color:var(--orangeT);font-weight:600">Not ready</span>');
+      const inner = '<span class="grow">' + m.name + '</span>' + (bad ? '<span class="chip orange">' + bad + ' failed</span>' : '') +
+        (m.ready ? '<svg class="ic" style="color:var(--ter)"><use href="#i-check"/></svg><span class="val" style="width:84px">Ready</span>'
+          : '<svg class="ic" style="color:var(--ter)"><use href="#i-clock"/></svg><span class="val" style="width:84px;color:var(--label);font-weight:500">Not ready</span>');
       return link ? '<button class="row tap" data-act="openMon" data-mon="' + esc(m.name) + '">' + inner + '<svg class="ic chev"><use href="#i-chev-r"/></svg></button>' : '<div class="row">' + inner + '<span style="width:15px"></span></div>';
     }).join('') + '</div>' +
     (B && B.isCAN ? '<div class="group"><button class="row tap" data-act="openTests"><span class="grow">All test results<span class="sub">The pass/fail numbers behind each monitor</span></span>' +
@@ -1758,12 +1966,12 @@ function relatedTests(code) {
   if (!list.length) list = S.tests.filter((t) => t.group === ct.group);
   if (!list.length) return '';
   return '<div class="cap in">Related test results</div><div class="group">' + list.map((t) => '<button class="row tap" data-act="openTests" data-group="' + esc(t.group) + '"><span class="grow"><b style="font-weight:600">' + esc(t.name) + '</b><span class="sub">' + esc(testLimits(t)) + '</span></span>' +
-    '<span class="val num"' + (!t.notRun && !t.pass ? ' style="color:var(--redT);font-weight:600"' : '') + '>' + (t.notRun ? '—' : esc(testVal(t, t.value))) + '</span>' + testChip(t) + '<svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') + '</div>';
+    '<span class="val num"' + (!t.notRun && !t.pass ? ' style="font-weight:600"' : '') + '>' + (t.notRun ? '—' : esc(testVal(t, t.value))) + '</span>' + testChip(t) + '<svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') + '</div>';
 }
-const testChip = (t) => (t.notRun ? '<span class="chip gray">Not run</span>' : t.pass ? '<span class="chip green">Pass</span>' : '<span class="chip red">Fail</span>');
+const testChip = (t) => (t.notRun ? '<span class="chip gray">Not run</span>' : t.pass ? '<span class="chip green">Pass</span>' : '<span class="chip orange">Fail</span>');
 function testsChip() {
   const bad = S.tests.filter((t) => !t.notRun && !t.pass).length;
-  return '<span class="chip ' + (bad ? 'red">' + bad + ' failed' : 'green">All passed') + '</span>';
+  return '<span class="chip ' + (bad ? 'orange">' + bad + ' failed' : 'green">All passed') + '</span>';
 }
 function testVal(t, x) {
   if (t.unit === '°C') return tempStr(x);
@@ -1795,14 +2003,14 @@ function renderTests() {
   all.forEach((t) => { let g = groups.find((x) => x.name === t.group); if (!g) groups.push(g = { name: t.group, tests: [] }); g.tests.push(t); });
   const hasBad = (g) => g.tests.some((t) => !t.notRun && !t.pass);
   groups.sort((a, b) => hasBad(b) - hasBad(a));
-  let h = '<div class="ringcard"><span class="sq" style="background:' + (bad.length ? 'var(--red)' : 'var(--green)') + ';width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0"><svg class="ic" style="width:30px;height:30px"><use href="#' + (bad.length ? 'i-warn' : 'i-check') + '"/></svg></span>' +
+  let h = '<div class="ringcard"><span class="sq" style="background:var(--fill2);color:var(--label);width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;color:#fff;flex-shrink:0"><svg class="ic" style="width:30px;height:30px"><use href="#' + (bad.length ? 'i-warn' : 'i-check') + '"/></svg></span>' +
     '<p><b>' + (bad.length ? bad.length + ' failed' : 'All tests passed') + '</b>' + run.length + ' of ' + all.length + ' tests have run' +
     (all.length > run.length ? '. The rest run during normal driving.' : '.') + '</p></div>';
   groups.forEach((g) => {
     h += '<div class="cap">' + esc(g.name) + '</div><div class="group">' + g.tests.map((t) => {
       const chip = testChip(t);
       return '<div class="row"><span class="grow"><b style="font-weight:600">' + esc(t.name) + '</b><span class="sub">' + esc(t.test) + ' · ' + esc(testLimits(t)) + '</span></span>' +
-        '<span class="val num"' + (!t.notRun && !t.pass ? ' style="color:var(--redT);font-weight:600"' : '') + '>' + (t.notRun ? '—' : esc(testVal(t, t.value))) + '</span>' + chip + '</div>';
+        '<span class="val num"' + (!t.notRun && !t.pass ? ' style="font-weight:600"' : '') + '>' + (t.notRun ? '—' : esc(testVal(t, t.value))) + '</span>' + chip + '</div>';
     }).join('') + '</div>';
     if (hasBad(g) && TEST_TIPS[g.name]) h += '<div class="tip"><svg class="ic"><use href="#i-info"/></svg><span>' + TEST_TIPS[g.name] + '</span></div>';
   });
@@ -1821,7 +2029,7 @@ function renderSystems() {
   if (!B.isCAN) { el.innerHTML = '<div class="empty"><svg class="ic" style="color:var(--orangeT)"><use href="#i-info"/></svg><b>Needs a CAN vehicle</b>All Systems works on most 2008+ vehicles (many 2004+). Engine diagnostics still work.</div>'; return; }
   const mk = S.makeKey && VEHICLE_DB[S.makeKey];
   if (sc.state === 'intro') {
-    el.innerHTML = '<button class="carcard tap" data-act="pickMake" style="border:0;text-align:left;width:100%"><div class="carrow"><span class="sq" style="background:#5E5CE6;width:46px;height:46px;border-radius:12px"><svg class="ic" style="width:26px;height:26px"><use href="#i-car"/></svg></span>' +
+    el.innerHTML = '<button class="carcard tap" data-act="pickMake" style="border:0;text-align:left;width:100%"><div class="carrow"><span class="sq" style="background:var(--fill2);color:var(--label);width:46px;height:46px;border-radius:12px"><svg class="ic" style="width:26px;height:26px"><use href="#i-car"/></svg></span>' +
       '<div class="grow"><b>' + esc(mk ? mk.name : 'Choose make') + '</b><span class="s">' + (mk ? mk.modules.length + ' modules in database · tap to change' : 'Tap to choose the vehicle make') + '</span></div><svg class="ic chev" style="color:var(--sec)"><use href="#i-chev-r"/></svg></div></button>' +
       '<p class="foot" style="text-align:left;margin:0 4px">Checks ABS, airbag, transmission, body and more for codes. Key on, engine off is best. Takes 20–60 seconds.</p>' +
       (mk && mk.warnings && mk.warnings._all ? '<div class="tip"><svg class="ic"><use href="#i-info"/></svg><span>' + esc(mk.warnings._all) + '</span></div>' : '') +
@@ -1838,8 +2046,8 @@ function renderSystems() {
     el.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:baseline;padding:0 4px"><b style="font-size:17px;font-weight:600">' + sc.results.length + ' modules responded</b><span style="font-size:15px;font-weight:600;color:' + (withCodes ? 'var(--redT)' : 'var(--greenT)') + '">' + (withCodes ? withCodes + ' with codes' : 'All clear') + '</span></div>' +
       (sc.results.length ? '<div class="group">' + sc.results.map((r, i) => {
         const ic = MOD_ICON(r.mod.name), n = r.dtcs.length;
-        const right = !r.readOk ? '<span class="val" style="color:var(--orangeT)">No access</span>' : n ? '<span class="val" style="color:var(--redT);font-weight:600">' + n + (n === 1 ? ' code' : ' codes') + '</span>'
-          : '<svg class="ic" style="color:var(--greenT);width:18px;height:18px"><use href="#i-check"/></svg><span class="val">No codes</span>';
+        const right = !r.readOk ? '<span class="val">No access</span>' : n ? '<span class="val" style="color:var(--label);font-weight:600">' + n + (n === 1 ? ' code' : ' codes') + '</span>'
+          : '<span class="val">No codes</span>';
         return '<button class="row ic-row tap" data-act="openModule" data-i="' + i + '"><span class="sq sm" style="background:' + ic[1] + '"><svg class="ic"><use href="#' + ic[0] + '"/></svg></span><span class="grow">' + esc(r.mod.name) + '</span>' + right + '<svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
       }).join('') + '</div>' : '<div class="empty"><b>No modules answered</b>Is the key on? Is the right make selected?</div>') +
       '<p class="foot">Modules your vehicle doesn’t have are hidden.</p>';
@@ -1870,10 +2078,10 @@ function renderModule() {
   let h = '<span style="font-size:15px;color:var(--sec);padding:0 4px">Module ' + addr + (lang ? ' · ' + lang : '') + '</span>';
   if (r.loading) h += '<div class="loading"><div class="spin"></div>Working...</div>';
   else if (!r.readOk) h += '<div class="empty"><svg class="ic" style="color:var(--orangeT)"><use href="#i-warn"/></svg><b>Codes not readable</b>' + esc(r.note || '') + '</div>';
-  else if (!r.dtcs.length) h += '<div class="empty"><svg class="ic" style="color:var(--greenT)"><use href="#i-checkc"/></svg><b>No codes stored</b></div>';
+  else if (!r.dtcs.length) h += '<div class="empty"><svg class="ic" style="color:var(--sec)"><use href="#i-checkc"/></svg><b>No codes stored</b></div>';
   else {
     h += '<div class="group">' + r.dtcs.map((d) => {
-      const tag = AllSystems.tag(r.svc, d.status), cls = tag === 'Active' || tag === 'Stored' ? 'red' : tag === 'Pending' ? 'orange' : 'gray';
+      const tag = AllSystems.tag(r.svc, d.status), cls = tag === 'Active' ? 'orange' : 'gray';   // a fault present right now is caution; stored/pending are information
       return '<div class="row"><span class="grow"><b style="font-weight:600">' + d.code + '</b><span class="sub">' + esc(dtcText(d.code, S.makeKey)) + '</span></span><span class="chip ' + cls + '">' + tag + '</span></div>';
     }).join('') + '</div>';
     const eng = S.codes ? S.codes.stored.concat(S.codes.pending) : [];
@@ -1907,8 +2115,8 @@ function clearModule() {
 // ---------------------------------------------------------------- live data screens
 let liveBuilt = '';
 function gaugeSvg(k) {
-  return '<svg viewBox="0 0 112 112" aria-hidden="true"><circle cx="56" cy="56" r="46" fill="none" stroke="var(--fill)" stroke-width="9" stroke-linecap="round" stroke-dasharray="216.8 289" transform="rotate(135 56 56)"/>' +
-    '<circle id="ga-' + k + '" cx="56" cy="56" r="46" fill="none" stroke="' + colVar(P[k].col) + '" stroke-width="9" stroke-linecap="round" stroke-dasharray="0 289" transform="rotate(135 56 56)" style="transition:stroke-dasharray .3s linear"/></svg>';
+  return '<svg viewBox="0 0 112 112" aria-hidden="true"><circle cx="56" cy="56" r="46" fill="none" stroke="var(--t-track)" stroke-width="6" stroke-linecap="round" stroke-dasharray="216.8 289" transform="rotate(135 56 56)"/>' +
+    '<circle id="ga-' + k + '" cx="56" cy="56" r="46" fill="none" stroke="var(--t-sweep)" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 289" transform="rotate(135 56 56)" style="transition:stroke-dasharray .3s linear"/></svg>';
 }
 function buildLive() {
   const key = S.tempU + S.speedU + S.graphKeys.join() + (B ? B.vin : '') + S.makeKey;
@@ -1950,8 +2158,9 @@ function updateLive() {
     GAUGES.forEach((k) => {
       const p = P[k], v = D[k];
       const f = v === undefined ? 0 : Math.min(1, Math.max(0, (v - p.min) / (p.max - p.min)));
-      const a = $('#ga-' + k); if (a) a.setAttribute('stroke-dasharray', (f * 216.8).toFixed(1) + ' 289');
-      const e = $('#gv-' + k); if (e) e.textContent = fmt(k, v);
+      const a = $('#ga-' + k), lv = readLevel(k, v);
+      if (a) { a.setAttribute('stroke-dasharray', (f * 216.8).toFixed(1) + ' 289'); a.setAttribute('stroke', lv === 'red' ? 'var(--red)' : lv === 'orange' ? 'var(--orange)' : 'var(--t-sweep)'); }
+      const e = $('#gv-' + k); if (e) { e.textContent = fmt(k, v); e.style.color = lv === 'red' ? 'var(--redT)' : lv === 'orange' ? 'var(--orangeT)' : ''; }
     });
   } else if (S.liveMode === 'list') {
     PIDS.forEach((p) => {
@@ -2037,11 +2246,11 @@ function drawGraph(force) {
 function drawFuel() {
   if (top() !== 'fuel') return;
   const W = 360, Ht = 230, lo = -20, hi = 20, y = (v) => ((1 - (v - lo) / (hi - lo)) * Ht).toFixed(1);
-  let g = '<rect x="0" y="' + y(10) + '" width="' + W + '" height="' + (y(-10) - y(10)).toFixed(1) + '" fill="var(--green)" opacity=".09"/>' +
+  let g = '<rect x="0" y="' + y(10) + '" width="' + W + '" height="' + (y(-10) - y(10)).toFixed(1) + '" fill="var(--label)" opacity=".05"/>' +
     '<line x1="0" x2="' + W + '" y1="' + y(0) + '" y2="' + y(0) + '" stroke="var(--sep)" stroke-width="1" vector-effect="non-scaling-stroke"/>';
   [10, -10].forEach((v) => { g += '<text x="' + (W - 8) + '" y="' + (parseFloat(y(v)) - 4) + '" text-anchor="end" font-size="11" fill="var(--sec)">' + (v > 0 ? '+' : '') + v + '%</text>'; });
   [['stft1', 'blue', 1], ['ltft1', 'blue', .45], ['stft2', 'orange', 1], ['ltft2', 'orange', .45]].forEach((s) => {
-    const a = H[s[0]] || []; if (a.length > 1) g += '<path d="' + spath(a, W, Ht, lo, hi) + '" fill="none" stroke="var(--' + s[1] + ')" stroke-opacity="' + s[2] + '" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
+    const a = H[s[0]] || []; if (a.length > 1) g += '<path d="' + spath(a, W, Ht, lo, hi) + '" fill="none" stroke="' + colVar(s[1]) + '" stroke-opacity="' + s[2] + '" stroke-width="2.2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>';
   });
   $('#fsvg').innerHTML = g;
   const tot = (a, b) => (D[a] !== undefined ? D[a] + (D[b] || 0) : null);
@@ -2066,7 +2275,7 @@ function renderMis() {
   const key = S.misMode, data = S.mis.map((m) => m[key]), mx = Math.max(8, Math.max.apply(null, data));
   const worst = data.indexOf(Math.max.apply(null, data));
   el.innerHTML = '<div class="seg" data-seg="mis"><span class="ind"></span><button data-val="cur">This drive</button><button data-val="avg">Recent average</button></div>' +
-    '<div class="bars">' + S.mis.map((m, i) => '<div class="bar"><b class="num">' + data[i] + '</b><div class="track"><div class="fillb" style="height:' + Math.max(3, data[i] / mx * 100) + '%;background:' + (i === worst && data[i] >= 3 ? 'var(--orange)' : 'var(--blue)') + '"></div></div><span>CYL ' + m.cyl + '</span></div>').join('') + '</div>' +
+    '<div class="bars">' + S.mis.map((m, i) => '<div class="bar"><b class="num">' + data[i] + '</b><div class="track"><div class="fillb" style="height:' + Math.max(3, data[i] / mx * 100) + '%;background:' + (i === worst && data[i] >= 3 ? 'var(--orange)' : 'var(--t-sweep)') + '"></div></div><span>CYL ' + m.cyl + '</span></div>').join('') + '</div>' +
     '<div class="tip"><svg class="ic"><use href="#i-info"/></svg><span>' + (data[worst] >= 3 ? 'Cylinder ' + S.mis[worst].cyl + ' is misfiring most. Swap its coil with a neighbouring cylinder; if the misfires move, it’s the coil.' : 'No cylinder stands out. A few counts per drive are normal.') + '</span></div>' +
     '<p class="foot">Counts come from the engine computer’s own misfire monitor (Mode 06). Tap Refresh after a drive.</p>';
   segSet('mis', key);
@@ -2247,7 +2456,7 @@ async function runCheck() {
   openSheet('Adapter Check', '<div class="loading"><div class="spin"></div>Testing the adapter...</div>');
   let res;
   try { res = await job(() => B.check()); } catch (e) { res = [{ name: 'Check failed', ok: false, detail: e.message || String(e) }]; }
-  const icon = (ok) => ok === true ? '<span class="sq sm" style="background:var(--green)"><svg class="ic"><use href="#i-check"/></svg></span>'
+  const icon = (ok) => ok === true ? '<span class="sq sm" style="background:var(--fill2);color:var(--sec)"><svg class="ic"><use href="#i-check"/></svg></span>'
     : ok === false ? '<span class="sq sm" style="background:var(--red)"><svg class="ic"><use href="#i-x"/></svg></span>' : '<span class="sq sm" style="background:#8E8E93"><svg class="ic"><use href="#i-minus"/></svg></span>';
   const bad = res.filter((r) => r.ok === false).map((r) => r.name);
   const verdict = !bad.length ? 'Everything this app needs works with your adapter.'
@@ -2302,7 +2511,7 @@ function lgItem(k) {
     case 'cost': it.label = 'Trip cost'; if (F.trip) it.value = money(F.trip.gal * F.price); break;
     case 'volt': if (has('volt')) { it.value = D.volt.toFixed(1); it.unit = 'V'; it.level = D.volt < 11.8 ? 2 : D.volt < 12.2 ? 1 : 0; } break;
     case 'speed': if (has('speed')) { it.value = fmt('speed', D.speed); it.unit = unit('speed'); } break;
-    case 'codes': { const n = codeCount(); if (n >= 0) { it.value = String(n); it.level = n > 0 ? 1 : 0; } break; }
+    case 'codes': { const n = codeCount(); if (n >= 0) it.value = String(n); break; }   // a count is information, never colored
     case 'dist': if (F.trip) { it.value = (S.speedU === 'mph' ? F.trip.miles : F.trip.miles * 1.609).toFixed(1); it.unit = S.speedU === 'mph' ? 'mi' : 'km'; } break;
     case 'time': if (F.trip) { const m = Math.floor((F.trip.secs || 0) / 60); it.value = m >= 60 ? Math.floor(m / 60) + 'h ' + (m % 60) + 'm' : m + 'm'; } break;
     default: if (has(k)) { it.value = fmt(k, D[k]); it.unit = unit(k); }
@@ -2436,7 +2645,7 @@ function findingCards(list) {
 }
 function checkRows(checks) {
   return '<div class="group">' + checks.map((c) => {
-    const right = c.state === 'ok' ? '<svg class="ic" style="color:var(--greenT)"><use href="#i-check"/></svg>'
+    const right = c.state === 'ok' ? '<svg class="ic" style="color:var(--ter)"><use href="#i-check"/></svg>'
       : c.state === 'wait' ? '<svg class="ic" style="color:var(--sec)"><use href="#i-clock"/></svg>'
         : '<span class="chip ' + HL_LEVEL[c.state][0] + '">' + HL_LEVEL[c.state][1] + '</span>';
     return '<div class="row"><span class="grow">' + esc(c.name) + (c.note ? '<span class="sub">' + esc(c.note) + '</span>' : '') + '</span>' + right + '</div>';
@@ -2461,7 +2670,7 @@ function renderHealth() {
     h += '<div class="ringcard"><span class="hsq" style="background:var(--fill);color:var(--sec)"><svg class="ic"><use href="#i-pulse"/></svg></span><p><b>Not connected</b>Connect and drive with the app open. It watches the live data and tells you if something looks off.</p></div>';
   } else {
     const list = HL.d.list(), w = list[0], checks = HL.d.checks(), okN = checks.filter((c) => c.state === 'ok').length;
-    const col = !w ? 'var(--green)' : w.level === 'urgent' ? 'var(--red)' : w.level === 'warn' ? 'var(--orange)' : 'var(--gray, #8E8E93)';
+    const col = w && w.level === 'urgent' ? 'var(--red)' : 'var(--fill2);color:var(--label)';   // only urgent fills the tile
     const n = list.filter((f) => f.level !== 'watch').length;
     const head = !w ? (okN ? 'Looking good' : 'Watching') : w.level === 'urgent' ? w.title : n ? n + ' thing' + (n > 1 ? 's' : '') + ' worth a look' : 'Something to keep an eye on';
     const sub = !w ? (okN ? okN + ' checks passed so far. More fill in as you drive.' : 'Keep the app open while you drive. Checks fill in as the engine warms up and you idle and cruise.')
@@ -2655,7 +2864,10 @@ function readLevel(k, v) {
   return '';
 }
 const LT_TILES = [['rpm', 'Engine speed', 0, 6000], ['speed', 'Speed', 0, 160], ['cool', 'Coolant', 40, 120], ['volt', 'Battery', 10, 16]];
-const navRow = (o) => '<button class="row tap" ' + o.attr + '><span class="grow">' + esc(o.label) + '</span>' +
+const TACH_MAX = 7000;   // scale only; no redline is drawn (we don't know a verified one)
+const TACH_A = 120;   // the scale runs from -120° to +120°
+const tachAngle = (rpm) => -TACH_A + 2 * TACH_A * Math.max(0, Math.min(1, (rpm || 0) / TACH_MAX));
+const navRow = (o) => '<button class="row tap" ' + o.attr + '>' + (o.icon ? '<svg class="ic rowic" aria-hidden="true"><use href="#' + o.icon + '"/></svg>' : '') + '<span class="grow">' + esc(o.label) + '</span>' +
   '<span class="val' + (o.cls ? ' ' + o.cls : '') + '"' + (o.id ? ' id="' + o.id + '"' : '') + '>' + (o.val || '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
 function connectCard(msg) {
   const conn = S.mode === 'connecting';
@@ -2664,72 +2876,188 @@ function connectCard(msg) {
       (store.get('adapter', '') ? '' : '<button class="row tap act" data-act="demo"><span class="grow">Try Demo</span></button>') + '</div>';
 }
 const rootHead = (title, extra) => '<div class="hhead"><span class="grow"></span>' + (extra || '') + connLink() + '</div><div class="htitle"><h1>' + title + '</h1></div>';
+// Instrument panel. The dials are drawn once; each reading only turns a needle and moves a sweep
+// (CSS eases both), and the digital windows count to the new number.
+const arcPt = (cx, cy, r, a) => [cx + r * Math.sin(a * Math.PI / 180), cy - r * Math.cos(a * Math.PI / 180)];
+const arcD = (cx, cy, r, a0, a1) => { const p = arcPt(cx, cy, r, a0), q = arcPt(cx, cy, r, a1); return 'M' + p[0].toFixed(2) + ' ' + p[1].toFixed(2) + ' A' + r + ' ' + r + ' 0 ' + (a1 - a0 > 180 ? 1 : 0) + ' 1 ' + q[0].toFixed(2) + ' ' + q[1].toFixed(2); };
+const TACH_R = 134, TACH_LEN = TACH_R * 240 * Math.PI / 180;
+// Tachometer: machined bezel, graduated chapter ring, a thin sweep outside the marks, a tapered needle
+// over a metal hub, and a recessed window for rpm and speed. 0-7000 is the scale only; no redline is drawn.
+function tachSVG() {
+  const c = 150;
+  let ticks = '';
+  for (let k = 0; k <= TACH_MAX / 250; k++) {
+    const a = -TACH_A + 2 * TACH_A * k / (TACH_MAX / 250), mj = k % 4 === 0, md = !mj && k % 2 === 0;
+    const p1 = arcPt(c, c, 126, a), p2 = arcPt(c, c, mj ? 110 : md ? 116 : 119, a);
+    ticks += '<line class="tk' + (mj ? ' mj' : md ? ' md' : '') + '" x1="' + p1[0].toFixed(1) + '" y1="' + p1[1].toFixed(1) + '" x2="' + p2[0].toFixed(1) + '" y2="' + p2[1].toFixed(1) + '"/>';
+    if (mj) { const q = arcPt(c, c, 95, a); ticks += '<text class="tl" x="' + q[0].toFixed(1) + '" y="' + q[1].toFixed(1) + '">' + k / 4 + '</text>'; }
+  }
+  const arc = arcD(c, c, TACH_R, -TACH_A, TACH_A);
+  return '<svg viewBox="0 0 300 300" aria-hidden="true"><defs>' +
+    '<radialGradient id="tg-face" cx=".5" cy=".38" r=".62"><stop offset="0" stop-color="var(--t-face)"/><stop offset="1" stop-color="var(--t-face2)"/></radialGradient>' +
+    '<linearGradient id="tg-bezel" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--t-bezel1)"/><stop offset="1" stop-color="var(--t-bezel2)"/></linearGradient>' +
+    '<radialGradient id="tg-hub" cx=".38" cy=".32" r=".8"><stop offset="0" stop-color="#F7F7F5"/><stop offset=".55" stop-color="#9A9DA1"/><stop offset="1" stop-color="#4B4E52"/></radialGradient></defs>' +
+    '<circle class="well" cx="150" cy="150" r="149"/><circle class="face" cx="150" cy="150" r="145"/><circle class="bezel" cx="150" cy="150" r="145"/>' +
+    '<path class="trk" d="' + arc + '"/>' +
+    '<path class="val" id="lt-arc" d="' + arc + '" stroke-dasharray="' + TACH_LEN.toFixed(1) + ' 999" stroke-dashoffset="' + TACH_LEN.toFixed(1) + '"/>' + ticks +
+    '<circle class="ring2" cx="150" cy="150" r="76"/>' +
+    '<text class="unit" x="150" y="96">×1000 RPM</text>' +
+    '<g class="tip" id="lt-tip" style="transform:rotate(-' + TACH_A + 'deg)"><path class="nshade" d="M147.2 172 L148.9 30 L151.1 30 L152.8 172 Z" transform="translate(1.5 2)"/>' +
+    '<path class="needle" d="M146.6 172 L149.2 27 L150.8 27 L153.4 172 Z"/></g>' +
+    '<circle class="hub" cx="150" cy="150" r="12"/><circle class="hubc" cx="150" cy="150" r="3.5"/>' +
+    '<rect class="win" x="70" y="204" width="160" height="60" rx="14"/></svg>';
+}
+// Sector gauges (coolant C-H, fuel E-F, battery volts): 100 degrees of arc, marks, and zones taken from the
+// app's own alert levels (readLevel), so nothing here is a made-up limit.
+const SECT = {
+  cool: { lo: 40, hi: 120, ends: ['C', 'H'], mid: 3 },
+  fuel: { lo: 0, hi: 100, ends: ['E', 'F'], mid: 3 },
+  volt: { lo: 10, hi: 16, ends: ['10', '16'], mid: 5 },
+};
+const sectAng = (k, v) => { const g = SECT[k]; return -50 + 100 * Math.max(0, Math.min(1, (v - g.lo) / (g.hi - g.lo))); };
+function sectZones(k) {
+  const g = SECT[k], out = []; let cur = null;
+  for (let i = 0; i <= 100; i++) {
+    const v = g.lo + (g.hi - g.lo) * i / 100, l = k === 'fuel' ? '' : readLevel(k, v);
+    if (l !== (cur && cur.l)) { if (cur && cur.l) out.push(cur); cur = { l, a: i }; }
+    if (cur) cur.b = i;
+  }
+  if (cur && cur.l) out.push(cur);
+  return out.map((z) => '<path class="sz ' + z.l + '" d="' + arcD(60, 58, 46, -50 + z.a, -50 + Math.max(z.b, z.a + 1)) + '"/>').join('');
+}
+function sectSVG(k) {
+  const g = SECT[k];
+  let t = '';
+  for (let i = 0; i <= g.mid + 1; i++) {
+    const a = -50 + 100 * i / (g.mid + 1), mj = i === 0 || i === g.mid + 1, p1 = arcPt(60, 58, 41, a), p2 = arcPt(60, 58, mj ? 33 : 36, a);
+    t += '<line class="stk' + (mj ? ' mj' : '') + '" x1="' + p1[0].toFixed(1) + '" y1="' + p1[1].toFixed(1) + '" x2="' + p2[0].toFixed(1) + '" y2="' + p2[1].toFixed(1) + '"/>';
+  }
+  const l0 = arcPt(60, 58, 25, -50), l1 = arcPt(60, 58, 25, 50);
+  return '<svg viewBox="0 6 120 58" aria-hidden="true"><path class="st" d="' + arcD(60, 58, 46, -50, 50) + '"/><g id="sz-' + k + '">' + sectZones(k) + '</g>' + t +
+    '<text class="sl" x="' + l0[0].toFixed(1) + '" y="' + (l0[1] + 3).toFixed(1) + '">' + g.ends[0] + '</text><text class="sl" x="' + l1[0].toFixed(1) + '" y="' + (l1[1] + 3).toFixed(1) + '">' + g.ends[1] + '</text>' +
+    '<g class="sn" id="sn-' + k + '" style="transform-origin:60px 58px;transform:rotate(-50deg)"><path d="M58.6 60 L59.6 15 L60.4 15 L61.4 60 Z"/></g><circle class="sp" cx="60" cy="58" r="3.2"/></svg>';
+}
+function liveRingKey() { return D.fuel !== undefined || (B && B.supported && B.supported('fuel')) ? 'fuel' : null; }
 function renderLiveTab() {
   const el = $('#livetabbody'); if (!el) return;
-  const on = isOn(), alOn = AL.rules.filter((r) => r.on).length;
-  const rec = S.rec ? '<button class="connlink tap" data-go="live" style="color:var(--redT)"><i class="dot" style="background:var(--red)"></i>Recording</button>' : '';
-  let h = rootHead('Live', rec);
-  if (!on) h += connectCard();
+  const on = isOn(), alOn = AL.rules.filter((r) => r.on).length, v = VEH, fk = liveRingKey();
+  const name = (B && B.adapterName) || store.get('adapter', '') || 'adapter';
+  const conn = S.mode === 'demo' ? ['demo', 'Demo data'] : S.mode === 'live' ? ['live', name + ' connected'] : S.mode === 'connecting' ? ['conn', 'Connecting…'] : ['', 'Not connected'];
+  let h = '<div class="hhead"><span class="grow"></span>' + connLink() + '</div>' +
+    '<div class="lv-head"><h1>Live</h1>' + (v ? '<div class="sub">' + esc(carNick(v) + ' · ' + homeSub(v)) + '</div>' : '') +
+    '<div class="hm-chips"><button class="lamp tap ' + conn[0] + '" data-act="settings"><i class="dot"></i>' + esc(conn[1]) + '</button>' +
+    (S.rec ? '<button class="lamp tap" data-go="live" style="color:var(--redT)"><i class="dot" style="background:var(--red)"></i>Recording</button>' : '') + '</div></div>' + alarmStrip();
+  const G = (k, label, u) => '<button class="sect tap' + (on ? '' : ' off') + '" data-go="live" id="lt-' + k + '">' + sectSVG(k) + '<b><span class="nvv">—</span><small>' + u + '</small></b><span>' + label + '</span></button>';
+  h += '<div class="lv-cluster instr"><button class="lv-tach tap' + (on ? '' : ' off') + '" data-go="live" id="lt-rpm" aria-label="Engine speed">' + tachSVG() +
+    '<span class="lv-win"><span><b class="lv-tachv nvv">—</b><small>RPM</small></span><i></i><span id="lt-speed"><b class="nvv">—</b><small>' + unit('speed').toUpperCase() + '</small></span></span></button>' +
+    '<div class="sects"' + (fk ? '' : ' style="grid-template-columns:repeat(2,minmax(0,1fr))"') + '>' + G('cool', 'Coolant', '°' + (unit('cool') === '°C' ? 'C' : 'F')) + (fk ? G('fuel', 'Fuel', '%') : '') + G('volt', 'Battery', 'V') + '</div></div>';
+  if (!on) h += S.mode === 'connecting' ? '<div class="loading" style="padding:8px 4px;justify-content:center"><div class="spin"></div>' + esc(S.status || 'Connecting...') + '</div>'
+    : '<button class="cta tap" data-act="connect"><svg class="ic"><use href="#i-bt"/></svg>Connect to ' + esc(store.get('adapter', '') || 'adapter') + '</button>' + (store.get('adapter', '') ? '' : '<button class="linkbtn tap" data-act="demo">Try demo</button>');
   else {
-    h += '<div class="group" style="display:grid;grid-template-columns:1fr 1fr;margin-top:12px">' + LT_TILES.map((t, i) => '<button class="ntile tap" data-go="live" id="lt-' + t[0] + '" style="border-radius:0;background:none;' +
-      (i % 2 ? 'border-left:.5px solid var(--sep);' : '') + (i > 1 ? 'border-top:.5px solid var(--sep);' : '') + '"><span class="nv"><span class="nvv">—</span><small>' + (t[0] === 'volt' ? 'V' : unit(t[0])) + '</small></span><span class="nl">' + t[1] + '</span></button>').join('') + '</div>';
+    const M = (id, label, u, bi) => '<button class="lvm tap" data-go="' + (id === 'trim' ? 'fuel' : 'live') + '" id="lt-' + id + 'c"><span>' + label + '</span><b><span id="lt-' + id + '">—</span><small>' + u + '</small></b><span class="mb' + (bi ? ' bi' : '') + '"><i id="lt-' + id + 'b" style="width:0"></i></span></button>';
+    h += '<div class="minis card3">' + M('load', 'Engine load', '%') + M('tps', 'Throttle', '%') + M('trim', 'Fuel trim', '%', true) + '</div>';
   }
   const n = on && B ? PIDS.filter((p) => B.supported(p.k)).length : 0, xa = S.extra.find((x) => x.state === 1);
-  h += '<div class="group" style="margin-top:12px">' +
-    navRow({ attr: 'data-go="live"', label: 'Gauges, chart and all readings', val: n ? String(n) : '' }) +
-    navRow({ attr: 'data-go="alerts"', label: 'Alerts', val: alOn ? alOn + ' on' : '' }) +
-    navRow({ attr: 'data-go="recs"', label: 'Recordings', val: RECS.length ? String(RECS.length) : '' }) + '</div>' +
-    '<div class="cap">Fuel and air</div><div class="group">' + navRow({ attr: 'data-go="fuel"', label: 'Fuel trim', id: 'lt-trim', val: '' }) + '</div>' +
-    '<div class="cap">' + esc(makeName()) + '</div><div class="group">' + navRow({ attr: 'data-go="extra"', label: makeName() + ' data', val: on && xa ? 'Trans ' + tempStr(xa.v) : '' }) + '</div>';
+  h += '<div class="acts"><button class="tap" data-go="live"><svg class="ic"><use href="#i-chart"/></svg>All readings' + (n ? '<small>' + n + ' live</small>' : '') + '</button>' +
+    '<button class="tap' + (S.rec ? ' recon' : '') + '" data-act="' + (on ? 'liveRec' : 'connect') + '"><svg class="ic"><use href="#i-recdot"/></svg>' + (S.rec ? 'Stop' : 'Record') + (S.rec ? '<small>Recording</small>' : '') + '</button>' +
+    '<button class="tap" data-go="alerts"><svg class="ic"><use href="#i-bell"/></svg>Alerts' + (alOn ? '<small>' + alOn + ' on</small>' : '') + '</button></div>';
+  h += '<div class="group">' + navRow({ attr: 'data-go="recs"', label: 'Recordings', val: RECS.length ? String(RECS.length) : '' }) +
+    navRow({ attr: 'data-go="extra"', label: makeName() + ' data', val: on && xa ? 'Trans ' + tempStr(xa.v) : '' }) + '</div>';
   el.innerHTML = h;
+  LV.run = null;
   updateLiveTab();
 }
+const LV = { run: null };
+// Only needles, sweeps and numbers move on each reading; nothing else is redrawn.
 function updateLiveTab() {
   if (!isOn()) return;
-  LT_TILES.forEach((t) => {
-    const e = $('#lt-' + t[0]); if (!e) return;
-    const v = D[t[0]], lv = readLevel(t[0], v);
-    e.className = 'ntile tap' + (lv ? ' ' + lv : '');
-    e.querySelector('.nvv').textContent = v === undefined ? '—' : t[0] === 'volt' ? v.toFixed(1) : fmt(t[0], v);
+  const rpm = D.rpm, t = $('#lt-rpm');
+  if (t) {
+    const f = Math.max(0, Math.min(1, (rpm || 0) / TACH_MAX)), lv = readLevel('rpm', rpm);
+    t.className = 'lv-tach tap' + (lv ? ' warn' : '') + (rpm === undefined ? ' off' : '');
+    $('#lt-arc').style.strokeDashoffset = (TACH_LEN * (1 - f)).toFixed(1);
+    $('#lt-tip').style.transform = 'rotate(' + tachAngle(rpm).toFixed(1) + 'deg)';
+    t.setAttribute('aria-label', 'Engine speed ' + (rpm === undefined ? 'not available' : Math.round(rpm) + ' rpm') + (D.speed === undefined ? '' : ', ' + Math.round(conv('speed', D.speed)) + ' ' + unit('speed')));
+    tweenNum(t.querySelector('.lv-tachv'), rpm, f0);
+  }
+  tweenNum($('#lt-speed .nvv'), D.speed === undefined ? undefined : conv('speed', D.speed), f0);
+  // the battery's warning zones depend on whether the engine runs, like the alert itself
+  const run = D.rpm > 500;
+  if (LV.run !== run) { LV.run = run; const z = $('#sz-volt'); if (z) z.innerHTML = sectZones('volt'); }
+  ['cool', 'volt', 'fuel'].forEach((k) => {
+    const e = $('#lt-' + k); if (!e) return;
+    const v = D[k], lv = k === 'fuel' ? (v !== undefined && v < 15 ? 'orange' : '') : readLevel(k, v);
+    e.className = 'sect tap' + (lv ? ' ' + lv : '') + (v === undefined ? ' off' : '');
+    const nd = $('#sn-' + k); if (nd && v !== undefined) nd.style.transform = 'rotate(' + sectAng(k, v).toFixed(1) + 'deg)';
+    $$('#sz-' + k + ' .sz').forEach((z) => z.classList.toggle('hot', !!lv && z.classList.contains(lv)));
+    e.setAttribute('aria-label', e.lastChild.textContent + ' ' + (v === undefined ? 'not available' : (k === 'cool' ? Math.round(conv('cool', v)) + unit('cool') : k === 'volt' ? v.toFixed(1) + ' volts' : Math.round(v) + ' percent')));
+    tweenNum(e.querySelector('.nvv'), v === undefined ? undefined : k === 'cool' ? conv('cool', v) : v, k === 'volt' ? f1 : f0);
   });
-  const tr = $('#lt-trim');
-  if (tr) { const tt = D.stft1 !== undefined && D.ltft1 !== undefined ? D.stft1 + D.ltft1 : undefined, lv = readLevel('trim', tt); tr.textContent = tt === undefined ? '' : 'B1 ' + pct(tt); tr.className = 'val' + (lv ? ' ' + lv : ''); }
+  const bar = (id, v, lo, hi, bi) => {
+    const b = $('#lt-' + id + 'b'); if (!b) return;
+    if (v === undefined) { b.style.width = '0'; return; }
+    if (bi) { const x = Math.max(-1, Math.min(1, v / hi)); b.style.left = (50 + Math.min(0, x) * 50) + '%'; b.style.width = Math.abs(x) * 50 + '%'; }
+    else b.style.width = Math.max(0, Math.min(100, (v - lo) / (hi - lo) * 100)) + '%';
+  };
+  tweenNum($('#lt-load'), D.load, f0); bar('load', D.load, 0, 100);
+  tweenNum($('#lt-tps'), D.tps, f0); bar('tps', D.tps, 0, 100);
+  const tt = D.stft1 !== undefined && D.ltft1 !== undefined ? D.stft1 + D.ltft1 : undefined, tl = readLevel('trim', tt), tr = $('#lt-trim');
+  if (tr) { tr.textContent = tt === undefined ? '—' : (tt > 0 ? '+' : '') + tt.toFixed(1); $('#lt-trimc').className = 'lvm tap' + (tl ? ' orange' : ''); bar('trim', tt, -25, 25, true); }
 }
 function diagStatus() {
   const on = isOn(), c = S.codes, sc = S.scan, rd = S.ready;
   const n = c ? c.stored.length + c.pending.length : null;
   const codes = !on ? ['', ''] : S.codesLoading && !c ? ['Reading...', ''] : n === null ? ['Not read', ''] : n ? [String(n), 'orange'] : ['None', ''];
-  const sys = !on ? ['', ''] : sc.state === 'scanning' ? ['Scanning...', ''] : sc.state === 'done' ? (() => { const w = sc.results.filter((r) => r.dtcs.length).length; return w ? [w + ' with codes', 'orange'] : ['No codes', '']; })() : ['Not scanned', ''];
+  const sys = !on ? ['', ''] : sc.state === 'scanning' ? ['Scanning...', ''] : sc.state === 'done' ? (() => { const w = sc.results.filter((r) => r.dtcs.length).length; return w ? [w + ' with codes', ''] : ['No codes', '']; })() : ['Not scanned', ''];
   const nr = rd ? rd.monitors.filter((m) => !m.ready).length : null;
-  const ready = !on ? ['', ''] : nr === null ? ['Not checked', ''] : [rd.monitors.length - nr + ' of ' + rd.monitors.length, nr ? 'amber' : ''];
+  const ready = !on ? ['', ''] : nr === null ? ['Not checked', ''] : [rd.monitors.length - nr + ' of ' + rd.monitors.length, ''];
   let mis = !on ? ['', ''] : ['Not read', ''];
   if (on && S.mis && S.mis.length) { const w = S.mis.reduce((a, x) => (x.cur > a.cur ? x : a), S.mis[0]); mis = w.cur ? ['Cyl ' + w.cyl + ', ' + w.cur, w.cur >= 3 ? 'orange' : ''] : ['None', '']; }
   const tf = on && S.tests ? S.tests.filter((t) => !t.notRun && !t.pass).length : 0;
   const tests = !on ? ['', ''] : S.tests ? (tf ? [tf + ' failed', 'orange'] : ['All passed', '']) : S.testsLoading ? ['Reading...', ''] : ['Not read', ''];
   return { codes, sys, ready, mis, tests };
 }
+// The truck picture for page headers: the still of the 3D model, else a photo, else nothing.
+function vehPic(v) {
+  const id = v && carId(v), sn = id && window.T3 ? T3.snap(id) : '';
+  if (sn) return '<img class="vpic" src="' + sn + '" alt="">';
+  const ph = v && heroPhoto(v);
+  return ph ? '<img class="vpic photo" src="' + esc(ph.url) + '" alt="">' : '';
+}
+function pageHead(title, v) {
+  return '<div class="hhead"><span class="grow"></span>' + connLink() + '</div><div class="pghead"><div><h1>' + title + '</h1>' +
+    (v ? '<div class="sub">' + esc([v.year, v.make, (v.model || '').replace(/^Tacoma /, 'Tacoma ')].filter(Boolean).join(' ') + (v.disp ? ' · ' + (+v.disp).toFixed(1) + 'L' + (v.cyl ? ' V' + v.cyl : '') : '')) + '</div>' : '') + '</div>' + vehPic(v) + '</div>';
+}
 function renderDiag() {
   const el = $('#diagbody'); if (!el) return;
-  const on = isOn(), st = diagStatus(), c = S.codes, rd = S.ready;
-  const n = on && c ? c.stored.length + c.pending.length : null;
-  let h = '<div class="bign"><button class="tap' + (n ? ' orange' : '') + '" data-go="codes"><b class="num" id="d-codes">' + (n === null ? '–' : n) + '</b><span>Engine codes</span></button>' +
-    '<button class="tap' + (on && c && c.mil ? ' orange' : '') + '" data-go="codes"><b>' + (on && c ? (c.mil ? 'On' : 'Off') : '–') + '</b><span>Check engine light</span></button></div>';
-  if (on) {
-    h += '<div class="twobtn"><button class="btn primary tap" data-act="loadCodes">' + (S.codesLoading ? 'Reading…' : 'Scan codes') + '</button><button class="btn tap" data-go="systems">Scan all systems</button></div>';
-    if (c && (c.stored.length || c.pending.length)) {
-      h += '<div class="group" style="margin-top:12px">' + c.stored.map((x) => [x, 'Stored']).concat(c.pending.map((x) => [x, 'Pending'])).map((x) =>
-        '<button class="row tap" data-act="openCode" data-code="' + esc(x[0]) + '"><span class="grow"><span style="font-weight:600">' + esc(x[0]) + '</span><span class="sub">' + esc(dtcShort(x[0])) + '</span></span><span class="val">' + x[1] + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') +
-        '<button class="row tap dest" data-act="clearEngine"><span class="grow">Clear engine codes</span></button></div>';
-    }
-  } else h += connectCard();
-  const sc = S.scan;
+  const on = isOn(), st = diagStatus(), c = S.codes, sc = S.scan, v = VEH;
+  const saved = !on && v && v.lastCodes ? v.lastCodes.list : null;
+  const n = on && c ? c.stored.length + c.pending.length : saved ? saved.length : null;
+  const mil = on && c ? c.mil : null;
+  let h = pageHead('Diagnose', v) + alarmStrip();
+  // three facts: how many codes, whether the truck is warning (the lamp), how much has been checked
+  const T_ = (attr, icon, label, inner, id) => '<button class="htile tap" ' + attr + '><svg class="ic"><use href="#' + icon + '"/></svg><span>' + label + '</span><b' + (id ? ' id="' + id + '"' : '') + '>' + inner + '</b></button>';
+  h += '<div class="htiles">' + T_('data-go="codes"', 'i-engine', 'Codes', n === null ? '–' : String(n), 'd-codes') +
+    T_('data-go="codes"', 'i-warn', 'Engine light', mil === null ? '–' : mil ? '<i class="sg caution" role="img" aria-label="Warning"></i>On' : 'Off') +
+    T_('data-go="systems"', 'i-layers', 'Systems', sc.state === 'done' ? String(sc.results.length) : '–') + '</div>';
+  if (on) h += '<div class="btnrow"><button class="cta tap" data-act="loadCodes"><svg class="ic"><use href="#i-scan"/></svg>' + (S.codesLoading ? 'Reading…' : 'Scan codes') + '</button>' +
+    '<button class="cta ghost tap" data-go="systems"><svg class="ic"><use href="#i-layers"/></svg>All systems</button></div>';
+  else h += S.mode === 'connecting' ? connectCard() : '<button class="cta tap" data-act="connect"><svg class="ic"><use href="#i-bt"/></svg>Connect to ' + esc(store.get('adapter', '') || 'adapter') + '</button>';
+  // the codes themselves: information, listed plainly; stored / pending / saved is said in words
+  const list = on && c ? c.stored.map((x) => [x, 'Stored']).concat(c.pending.map((x) => [x, 'Pending'])) : saved ? saved.map((x) => [x, 'Saved']) : [];
+  if (list.length) {
+    h += '<div class="cap">' + (on ? 'Engine codes' : 'Saved codes') + '</div><div class="group">' + list.map((x) =>
+      '<button class="row tap" data-act="openCode" data-code="' + esc(x[0]) + '"><svg class="ic rowic" aria-hidden="true"><use href="#i-engine"/></svg><span class="grow"><span style="font-weight:600">' + esc(x[0]) + '</span><span class="sub2">' + esc(dtcShort(x[0])) + '</span></span><span class="val">' + (x[1] === 'Pending' ? 'Pending' : '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('') +
+      (on ? '<button class="row tap dest" data-act="clearEngine"><span class="grow">Clear engine codes</span></button>' : '') + '</div>';
+  }
   h += '<div class="cap">All systems</div><div class="group">' + (sc.state === 'done' && sc.results.length ? sc.results.map((r, i) =>
-    '<button class="row tap" data-act="openModule" data-i="' + i + '"><span class="grow">' + esc(r.name) + '</span><span class="val' + (r.dtcs.length ? ' orange' : '') + '">' + (r.dtcs.length ? r.dtcs.length + ' code' + (r.dtcs.length > 1 ? 's' : '') : 'No codes') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('')
-    : navRow({ attr: 'data-go="systems"', label: 'Brakes, airbags, body and more', val: esc(st.sys[0]), cls: st.sys[1] })) + '</div>';
-  h += '<div class="cap">Emissions and tests</div><div class="group">' + navRow({ attr: 'data-go="ready"', label: 'Readiness', val: esc(st.ready[0]), cls: st.ready[1] }) +
-    navRow({ attr: 'data-go="tests"', label: 'Monitor tests', val: esc(st.tests[0]), cls: st.tests[1] }) + navRow({ attr: 'data-go="misfire"', label: 'Misfires', val: esc(st.mis[0]), cls: st.mis[1] }) + '</div>';
-  h += '<div class="cap">Drive Health</div><div class="group">' + navRow({ attr: 'data-go="health"', label: 'Findings', val: on && HL.d ? (HL.d.list().length ? String(HL.d.list().length) : 'None') : '' }) +
-    navRow({ attr: 'data-go="alerts"', label: 'Custom alerts', val: AL.rules.filter((r) => r.on).length ? AL.rules.filter((r) => r.on).length + ' on' : '' }) + '</div>';
+    '<button class="row tap" data-act="openModule" data-i="' + i + '"><svg class="ic rowic" aria-hidden="true"><use href="#i-layers"/></svg><span class="grow">' + esc(r.name) + '</span><span class="val">' + (r.dtcs.length ? r.dtcs.length + ' code' + (r.dtcs.length > 1 ? 's' : '') : 'No codes') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>').join('')
+    : navRow({ attr: 'data-go="systems"', icon: 'i-layers', label: 'Brakes, airbags, body and more', val: esc(st.sys[0]) })) + '</div>';
+  h += '<div class="cap">Emissions and tests</div><div class="group">' + navRow({ attr: 'data-go="ready"', icon: 'i-leaf', label: 'Readiness', val: esc(st.ready[0]) }) +
+    navRow({ attr: 'data-go="tests"', icon: 'i-gauge', label: 'Monitor tests', val: esc(st.tests[0]), cls: st.tests[1] }) + navRow({ attr: 'data-go="misfire"', icon: 'i-bolt', label: 'Misfires', val: esc(st.mis[0]), cls: st.mis[1] }) + '</div>';
+  const fN = on && HL.d ? HL.d.list().length : null;
+  h += '<div class="cap">Drive Health</div><div class="group">' + navRow({ attr: 'data-go="health"', icon: 'i-pulse', label: 'Findings', val: fN === null ? '' : fN ? String(fN) : 'None' }) +
+    navRow({ attr: 'data-go="alerts"', icon: 'i-bell', label: 'Custom alerts', val: AL.rules.filter((r) => r.on).length ? AL.rules.filter((r) => r.on).length + ' on' : '' }) + '</div>';
   el.innerHTML = h;
   renderDtcResults();
 }
@@ -2755,35 +3083,63 @@ function renderDtcResults() {
     : '<p class="foot" style="margin:0">No match. Codes look like P0441 or C1249.</p>';
 }
 // Trips tab: this trip, recent trips, fuel (with the pump photo), past drives.
+const durStr = (secs) => { const m = Math.floor((secs || 0) / 60); return m >= 60 ? Math.floor(m / 60) + ' h ' + (m % 60) + ' min' : m + ' min'; };
+// Bars for the real mpg of recent trips (oldest left), with the average as a dashed line. Nothing is filled in.
+function tripChart(trips) {
+  const pts = trips.map((x) => ({ m: tripMPG(x), d: new Date(x.start) })).filter((x) => x.m).slice(-16);
+  if (pts.length < 3) return '';
+  const W = 320, H = 128, L = 24, B = 18, vals = pts.map((x) => x.m), mx = Math.ceil(Math.max.apply(null, vals) / 4) * 4, mn = Math.max(0, Math.floor(Math.min.apply(null, vals) / 4) * 4 - 4);
+  const y = (v) => H - B - (v - mn) / (mx - mn || 1) * (H - B - 6), bw = (W - L) / pts.length, avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  let g = '';
+  [mn, (mn + mx) / 2, mx].forEach((t) => { g += '<line class="gl" x1="' + L + '" x2="' + W + '" y1="' + y(t).toFixed(1) + '" y2="' + y(t).toFixed(1) + '"/><text class="ax" x="0" y="' + (y(t) + 3.5).toFixed(1) + '">' + Math.round(t) + '</text>'; });
+  pts.forEach((p, i) => { const x = L + i * bw + bw * 0.18, top = y(p.m); g += '<rect class="bar' + (i === pts.length - 1 ? ' last' : '') + '" x="' + x.toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + (bw * 0.64).toFixed(1) + '" height="' + (H - B - top).toFixed(1) + '" rx="2"/>'; });
+  g += '<line class="avg" x1="' + L + '" x2="' + W + '" y1="' + y(avg).toFixed(1) + '" y2="' + y(avg).toFixed(1) + '"/>';
+  const dl = (d) => d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  g += '<text class="ax" x="' + L + '" y="' + H + '">' + dl(pts[0].d) + '</text><text class="ax" x="' + W + '" y="' + H + '" text-anchor="end">' + dl(pts[pts.length - 1].d) + '</text>';
+  const reveal = !S.chartShown; S.chartShown = true;
+  return '<button class="card3 chart tap' + (reveal ? ' reveal' : '') + '" data-act="openMpg" data-mode="trip" style="border:1px solid var(--t-cardEdge);font:inherit;color:inherit;text-align:left;width:100%"><div class="top"><b>Fuel economy</b><span>Last ' + pts.length + ' trips · average ' + avg.toFixed(1) + ' mpg</span></div>' +
+    '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Mpg of the last ' + pts.length + ' trips, average ' + avg.toFixed(1) + '">' + g + '</svg></button>';
+}
 function renderLog() {
   const el = $('#logbody'); if (!el) return;
-  const t = F.trip, m = tripMPG(t), tank = fillMPGsOf(F.fills), s = spendStats(), on = isOn();
-  const last = F.trips.length ? tripMPG(F.trips[F.trips.length - 1]) : null;
-  const R = (label, val, attr, cls) => attr ? navRow({ attr, label, val: esc(val), cls }) : '<div class="row"><span class="grow">' + esc(label) + '</span><span class="val num">' + esc(val) + '</span></div>';
-  const A = (label, attr) => '<button class="row tap act" ' + attr + '><span class="grow">' + esc(label) + '</span></button>';
-  let h = rootHead('Trips');
-  h += '<div class="bign"><button class="tap" data-act="openMpg" data-mode="trip"><b class="num" id="tr-mpg">' + (m ? m.toFixed(1) : last ? last.toFixed(1) : '–') + '</b><span>' + (m || !last ? 'Trip mpg' : 'Last trip mpg') + '</span></button>' +
-    '<button class="tap" data-act="openMpg" data-mode="fills"><b class="num">' + (tank ? tank.toFixed(1) : '–') + '</b><span>Tank mpg</span></button></div>';
-  if (t && (t.miles >= 0.05 || on)) {
-    const mins = Math.floor((t.secs || 0) / 60);
-    h += '<div class="cap">This trip</div><div class="group">' + R('Distance', t.miles.toFixed(1) + ' mi') + R('Fuel used', t.gal.toFixed(2) + ' gal') + R('Cost', money(t.gal * F.price)) +
-      R('Time', mins >= 60 ? Math.floor(mins / 60) + ' h ' + (mins % 60) + ' min' : mins + ' min') + '</div>';
+  const t = F.trip, s = spendStats(), seg = S.tripSeg || store.get('seg.trips', 'trip');
+  const R = (label, val, attr, icon) => attr ? navRow({ attr, label, val: esc(val), icon }) : '<div class="row">' + (icon ? '<svg class="ic rowic" aria-hidden="true"><use href="#' + icon + '"/></svg>' : '') + '<span class="grow">' + esc(label) + '</span><span class="val num">' + esc(val) + '</span></div>';
+  const A = (label, attr, icon) => '<button class="row tap act" ' + attr + '>' + (icon ? '<svg class="ic rowic" aria-hidden="true" style="color:var(--blueT)"><use href="#' + icon + '"/></svg>' : '') + '<span class="grow">' + esc(label) + '</span></button>';
+  let h = pageHead('Trips', VEH) + alarmStrip();
+  h += '<div class="seg" data-seg="trips"><span class="ind"></span><button data-val="trip">This trip</button><button data-val="tank">Last tank</button><button data-val="all">All trips</button></div>';
+  // the summary for the chosen period, from recorded trips and fill-ups only
+  let big = null, bigLabel = '', rows = [], gal = null, cost = null, mode = 'trip';
+  if (seg === 'tank') {
+    const r = fillMPGs(), f = r.sorted.filter((x) => r.mpg[x.id]).pop(); mode = 'fills';
+    if (f) { const m = r.mpg[f.id]; big = m; bigLabel = 'Tank mpg'; gal = f.gal; cost = f.total || f.gal * f.ppg; rows = [['Distance', (m * f.gal).toFixed(0), 'mi'], ['Filled', new Date(f.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }), ''], ['Price', '$' + (+f.ppg).toFixed(2), '/gal']]; }
+  } else if (seg === 'all') {
+    const all = F.trips.concat(t && t.miles >= 0.05 ? [t] : []), mi = all.reduce((a, x) => a + (x.miles || 0), 0), g2 = all.reduce((a, x) => a + (x.gal || 0), 0), secs = all.reduce((a, x) => a + (x.secs || 0), 0);
+    if (all.length) { big = g2 > 0.05 ? mi / g2 : null; bigLabel = 'Average mpg'; gal = g2; cost = g2 * F.price; rows = [['Trips', String(all.length), ''], ['Distance', nf(Math.round(mi)), 'mi'], ['Time', durStr(secs), '']]; }
+  } else {
+    const x = t && (t.miles >= 0.05 || isOn()) ? t : F.trips[F.trips.length - 1];
+    if (x) { big = tripMPG(x); bigLabel = x === t ? 'Trip mpg' : 'Last trip mpg'; gal = x.gal; cost = x.gal * F.price;
+      rows = [['Distance', x.miles.toFixed(1), 'mi'], ['Duration', durStr(x.secs), ''], ['Avg speed', x.secs > 60 ? Math.round(x.miles / (x.secs / 3600)) : '–', x.secs > 60 ? 'mph' : '']]; }
   }
+  h += '<button class="card3 tripcard tap" data-act="openMpg" data-mode="' + mode + '"><span class="big"><span>' + (bigLabel || (seg === 'tank' ? 'Tank mpg' : 'Trip mpg')) + '</span><b class="num" id="tr-mpg">' + (big ? big.toFixed(1) : '–') + '</b>' + (big ? '<b><small>mpg</small></b>' : '') + '</span>' +
+    (rows.length ? '<dl>' + rows.map((r) => '<dt>' + r[0] + '</dt><dd>' + esc(String(r[1])) + (r[2] ? '<small>' + r[2] + '</small>' : '') + '</dd>').join('') + '</dl>' : '<span style="font-size:14px;color:var(--sec)">' + (seg === 'tank' ? 'Two full fill-ups give the first tank mpg' : 'Drive with the adapter connected') + '</span>') + '</button>';
+  if (gal !== null) h += '<div class="card3 pair"><div><svg class="ic"><use href="#i-pump"/></svg><div><span>Fuel used</span><b>' + gal.toFixed(2) + '<small>gal</small></b></div></div><div><svg class="ic"><use href="#i-coins"/></svg><div><span>' + (seg === 'tank' ? 'Fill-up' : 'Cost') + '</span><b>' + money(cost) + '</b></div></div></div>';
+  h += tripChart(F.trips);
   const recent = F.trips.slice(-3).reverse();
-  h += '<div class="cap">Recent trips</div><div class="group">' + recent.map((x) => {
+  h += '<div class="caprow"><div class="cap">Recent trips</div></div><div class="group">' + recent.map((x) => {
     const mm = tripMPG(x), d = new Date(x.start);
-    return '<button class="row tap" data-act="openMpg" data-mode="trip"><span class="grow">' + esc(d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) +
-      '</span><span class="val num strong">' + (mm ? mm.toFixed(1) + ' mpg' : x.miles.toFixed(1) + ' mi') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
-  }).join('') + A('Trips and MPG', 'data-act="openMpg" data-mode="trip"') + '</div>';
+    return '<button class="row tap" data-act="openMpg" data-mode="trip"><svg class="ic rowic" aria-hidden="true"><use href="#i-route"/></svg><span class="grow">' + esc(d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })) +
+      '<span class="sub2">' + esc(x.miles.toFixed(1) + ' mi · ' + durStr(x.secs)) + '</span></span><span class="val num strong">' + (mm ? mm.toFixed(1) + ' mpg' : '') + '</span><svg class="ic chev"><use href="#i-chev-r"/></svg></button>';
+  }).join('') + A('Trips and MPG', 'data-act="openMpg" data-mode="trip"', 'i-chart') + '</div>';
   const fills = F.fills.slice().sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 2), mon = new Date().toLocaleString('en-US', { month: 'long' });
-  h += '<div class="cap">Fuel</div><div class="group">' + R('Spent in ' + mon, money(s.cur)) +
-    fills.map((x) => R(new Date(x.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' fill-up', money(x.total || x.gal * x.ppg), 'data-act="editFill" data-id="' + esc(x.id) + '"')).join('') +
-    R('Fuel price', '$' + F.price.toFixed(2), 'data-act="setPrice"') +
-    A('Snap pump photo', 'data-act="pumpPhoto"') + A('Type in fill-up', 'data-act="addFill"') +
-    (F.fills.length > 2 ? A('All fill-ups', 'data-act="openMpg" data-mode="fills"') : '') + '</div>';
-  h += '<div class="cap">Drives</div><div class="group">' + R('Past drives', HL.drives.length ? String(HL.drives.length) : '', 'data-go="health"') +
-    R('Recordings', RECS.length ? String(RECS.length) : '', 'data-go="recs"') + R('Spending', s.cur ? money(s.cur) : '', 'data-act="openMpg" data-mode="spend"') + '</div>';
+  h += '<div class="cap">Fuel</div><div class="group">' + R('Spent in ' + mon, money(s.cur), null, 'i-coins') +
+    fills.map((x) => R(new Date(x.date + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' fill-up', money(x.total || x.gal * x.ppg), 'data-act="editFill" data-id="' + esc(x.id) + '"', 'i-pump')).join('') +
+    R('Fuel price', '$' + F.price.toFixed(2), 'data-act="setPrice"', 'i-receipt') +
+    A('Snap pump photo', 'data-act="pumpPhoto"', 'i-camera') + A('Type in fill-up', 'data-act="addFill"', 'i-plus') +
+    (F.fills.length > 2 ? A('All fill-ups', 'data-act="openMpg" data-mode="fills"', 'i-recs') : '') + '</div>';
+  h += '<div class="cap">Drives</div><div class="group">' + R('Past drives', HL.drives.length ? String(HL.drives.length) : '', 'data-go="health"', 'i-pulse') +
+    R('Recordings', RECS.length ? String(RECS.length) : '', 'data-go="recs"', 'i-recs') + R('Spending', s.cur ? money(s.cur) : '', 'data-act="openMpg" data-mode="spend"', 'i-coins') + '</div>';
   el.innerHTML = h;
+  segSet('trips', seg);
 }
 function recListHtml() {
   return RECS.slice().reverse().map((r) => '<button class="row tap" data-act="openRec" data-id="' + r.id + '"><span class="grow">' + esc(r.name) +
@@ -3032,7 +3388,8 @@ function updateAll() {
   lgTick();
   hlDeep();
   alSnaps();
-  const t = top();
+  const t = top(), al = attention().level;
+  if (al !== S.attnLv) { if (al === 'urgent') { S.alarmAt = Date.now(); haptic('warning'); } S.attnLv = al; renderRoots(); if (t === 'home') renderHome(); }
   if (t === 'health' && Date.now() - HL.lastDraw > 2000) renderHealth();
   if (t === 'mpg') updateMpg();
   if (t === 'home') updateHome();
@@ -3103,8 +3460,8 @@ const ACT = {
   lgPicker: () => lgPicker(),
   lgPick: (el) => {
     const k = el.dataset.k, i = LG.keys.indexOf(k);
-    if (i >= 0) { if (LG.keys.length === 1) { hud('Keep at least one', 'i-info'); return; } LG.keys.splice(i, 1); }
-    else { if (LG.keys.length >= LG_MAX) { hud('Up to ' + LG_MAX + '. Remove one first.', 'i-info'); return; } LG.keys.push(k); }
+    if (i >= 0) { if (LG.keys.length === 1) { haptic('error'); hud('Keep at least one', 'i-info'); return; } LG.keys.splice(i, 1); }
+    else { if (LG.keys.length >= LG_MAX) { haptic('error'); hud('Up to ' + LG_MAX + '. Remove one first.', 'i-info'); return; } LG.keys.push(k); }
     store.set('lg.keys', LG.keys.join(',')); lgTick(true); lgPicker();
   },
   connect: () => { closeSheet(); connect(false); },
@@ -3119,6 +3476,10 @@ const ACT = {
   settings, closeSheet,
   check: runCheck,
   loadCodes: () => loadCodes(),
+  liveRec: () => { if (top() !== 'live') push('live'); setTimeout(() => { ACT.rec(); renderLiveTab(); }, 0); },
+  scanVehicle: () => { selectTab('diag'); loadCodes(); },
+  pick3D: () => pick3D(),
+  remove3D: () => alertBox({ title: 'Remove the 3D model?', msg: 'You can add it again from the file any time.', ok: 'Remove', dest: true, onOk: async () => { await T3.remove(carId(VEH)); vehicleSheet(); renderHome(); } }),
   loadReady: () => loadReady(),
   loadMis: () => loadMis(),
   loadTests: () => loadTests(),
@@ -3206,5 +3567,5 @@ showStack();   // opens the tab used last time
 showGarage(true);   // the Garage is the first screen; connecting opens the car it finds
 document.addEventListener('input', (e) => { if (e.target.id === 'dtcq') renderDtcResults(); });
 if (!navigator.bluetooth && !NativeTransport.available()) S.noBt = true;
-window.__scanner = { S, D, H, HT, F, HL, AL, KA, G, getRECS: () => RECS, getB: () => B, odoCheck, refMPG, connect, push, pop, selectTab, ACT, getVEH: () => VEH, parsePump, parseReceiptTotal, odoNow, svcStatus, showGarage, hideGarage, LG };
+window.__scanner = { S, D, H, HT, F, HL, AL, KA, G, getRECS: () => RECS, getB: () => B, odoCheck, refMPG, connect, push, pop, selectTab, ACT, getVEH: () => VEH, parsePump, parseReceiptTotal, odoNow, svcStatus, showGarage, hideGarage, LG, setNum, tweenNum, homeSub, stageView, attention, renderHome, renderDiag, updateHome, updateLiveTab, tachAngle, TACH_MAX, tankHistory };
 })();
